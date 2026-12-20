@@ -1,0 +1,32 @@
+# Propiedades del pipeline en Azure Databricks. Reemplaza los valores entre < >.
+
+# INTERRUPTOR: cómo llegan los pagos.
+#   "select"  consulta las tablas de origen y trae los que todavía no están
+#   "kafka"   consume el tópico
+source = "select"
+
+# Donde el pipeline guarda sus propias tablas (esquema broads).
+catalog = "recaudacion"
+# Donde se dejan los archivos: un volumen o la URL https de un contenedor de blob.
+destination = "/Volumes/archivos/txt/salida/broads"
+broads = ["broad_fijo", "broad_datalake"]
+
+[select]
+# SQL Server como catálogo externo. La consulta está en config/select_new_transactions.sql.
+catalog = "sqlserver"
+# Desde qué fecha de pago se trae la primera vez.
+start_date = 2026-12-01
+# Días hacia atrás que se vuelven a revisar, por si un pago se registró tarde.
+lookback_days = 3
+
+[kafka]
+bootstrap_servers = "<host:puerto>"
+topic = "cash-collection.payment-transactions.v1"
+checkpoint = "/Volumes/archivos/txt/salida/checkpoints/kafka"
+# true: el job consume_topic consume sin pausa y run_pipeline solo genera los archivos.
+always_on = false
+
+# Solo si destination es una URL https:
+# [blob_secret]
+# scope = "<secret-scope>"
+# key = "<clave>"

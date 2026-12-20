@@ -35,7 +35,9 @@ jobs:
         run: ruff format --check .
 
       - name: Contratos de arquitectura
-        run: lint-imports
+        run: |
+          lint-imports
+          lint-imports simulator/.importlinter
 
       - name: Iniciar Azurite
         run: |
@@ -55,6 +57,11 @@ jobs:
         env:
           AZURITE: "1"
         run: pytest -rs -m "not sqlserver and not kafka"
+
+      - name: El pipeline funciona sin el simulador
+        run: |
+          rm -rf simulator
+          pytest -q tests -m "not sqlserver and not kafka and not azurite"
 
   sqlserver:
     # SQL Server Developer: gratuito solo para desarrollo y pruebas. El dueño del repositorio

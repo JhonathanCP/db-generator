@@ -27,8 +27,12 @@ CREATE SCHEMA IF NOT EXISTS archivos.txt;
 CREATE EXTERNAL VOLUME IF NOT EXISTS archivos.txt.salida
 LOCATION 'abfss://<contenedor>@<cuenta>.dfs.core.windows.net/txt';
 
--- 3. Permisos mínimos para la identidad que ejecuta el job.
+-- 3. Catálogo donde el pipeline crea sus propias tablas (esquema broads).
+CREATE CATALOG IF NOT EXISTS recaudacion;
+
+-- 4. Permisos mínimos para la identidad que ejecuta el job.
 GRANT USE CATALOG, USE SCHEMA, SELECT ON CATALOG sqlserver TO `<identidad-del-job>`;
+GRANT USE CATALOG, CREATE SCHEMA ON CATALOG recaudacion TO `<identidad-del-job>`;
 GRANT USE CATALOG ON CATALOG archivos TO `<identidad-del-job>`;
 GRANT USE SCHEMA ON SCHEMA archivos.txt TO `<identidad-del-job>`;
 GRANT READ VOLUME, WRITE VOLUME ON VOLUME archivos.txt.salida TO `<identidad-del-job>`;

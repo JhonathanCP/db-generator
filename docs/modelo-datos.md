@@ -1,8 +1,13 @@
-# Modelo de datos del escenario de recaudación
+# Modelo de datos
 
-Un banco cobra los servicios de muchas empresas (luz, agua, colegios) por sus canales y después les abona lo recaudado, menos una comisión. Todos los datos son ficticios.
+Un banco cobra los servicios de muchas empresas (luz, agua, colegios) por sus canales y después les abona lo recaudado, menos una comisión. Todos los datos de este repositorio son ficticios.
 
-## Relaciones
+Hay dos grupos de tablas con dueños distintos:
+
+- **Origen** (`service_catalog` y `cash_collection`, en `sql/source/`): el sistema de pagos. El pipeline solo las lee, y solo con `source = "select"`. Donde no hay un sistema real, las llena el simulador.
+- **Pipeline** (`broads`, en `sql/pipeline/`): las crea y las llena el pipeline.
+
+## Tablas de origen
 
 ```mermaid
 erDiagram
@@ -19,8 +24,6 @@ erDiagram
   t10_company_credit ||--|{ t09_payment_transaction : liquida
 ```
 
-## Tablas
-
 | Esquema | Tabla | Contenido |
 |---|---|---|
 | `service_catalog` | `t01_company` | Empresa: RUC, razón social, rubro |
@@ -33,8 +36,18 @@ erDiagram
 | `cash_collection` | `t08_payment` | Pagos |
 | `cash_collection` | `t09_payment_transaction` | Transacciones de cada pago |
 | `cash_collection` | `t10_company_credit` | Abonos a las empresas |
-| `cash_collection` | `t11_transaction_event` | Eventos recibidos del tópico |
-| `cash_collection` | `broad_transaction` (vista) | Tabla ancha de la que salen los broads |
+
+Si tus tablas reales son otras, no hace falta copiar este modelo: basta con cambiar `config/select_new_transactions.sql` para que devuelva las mismas columnas.
+
+## Tablas del pipeline
+
+| Tabla | Contenido |
+|---|---|
+| `broads.t11_transaction_event` | Transacciones recibidas, por consulta o por el tópico |
+| `broads.t12_broad_generation` | Qué archivo se generó para cada día y hasta qué transacción llegó |
+| `broads.broad_transaction` (vista) | Tabla ancha de la que salen los broads, sin repetidas ni rechazadas |
+
+Un día está pendiente cuando recibió transacciones después de su última generación. Por eso un pago que llega tarde vuelve a generar el archivo de su día, y una pasada sin novedades no reescribe nada.
 
 ## Pago y transacción
 
@@ -52,27 +65,25 @@ La comisión está en la configuración del servicio y no en la empresa, porque 
 | `BACKGROUND` | Al cierre de cada ciclo, por defecto cada hora | Uno por servicio y ciclo |
 | `BATCH` | A la hora de corte, por defecto 22:00; lo posterior pasa al día siguiente | Uno por servicio y día |
 
-## Interruptores
-
-Para apagar Yape en un servicio:
-
-```sql
-UPDATE service_catalog.t05_service_channel
-SET enabled = false, updated_at = current_timestamp()
-WHERE service_id = 1
-  AND channel_id = (SELECT channel_id FROM service_catalog.t04_channel WHERE channel_code = 'YAPE');
-```
-
-La siguiente simulación ya no genera pagos por ahí. Funciona igual con `active` en empresas, cuentas, servicios y canales.
-
 ## Números de cuenta
 
-Se guardan como HMAC-SHA256 con la sal y la clave de `config/account_hash.toml`, que son de prueba. En un entorno real van en un secret scope de Databricks.
+Se guardan como HMAC-SHA256. La sal y la clave del simulador están en `simulator/config/account_hash.toml` y son de prueba. En un entorno real van en un secret scope de Databricks.
 
 Un hash no se puede revertir: sirve para cruzar cuentas, no para recuperar el número. Si algún archivo necesita el número real, esa columna debe cifrarse en lugar de hashearse.
 
-## Evento del tópico
+## Contrato de una transacción
 
-Tópico `cash-collection.payment-transactions.v1`, un mensaje JSON por transacción. La clave es `payment_id`, de modo que las transacciones de un pago llegan en orden. El mensaje lleva todas las columnas de `t11_transaction_event` salvo las dos últimas, así que el consumidor no necesita consultar otras tablas. Los importes viajan como texto para no perder precisión.
+Las columnas de `t11_transaction_event`, salvo las dos últimas, son el contrato. Se cumplen igual en los dos modos:
 
-Si un mensaje llega repetido, la vista lo cuenta una sola vez. Si llega incompleto o ilegible, se guarda en `rejected_value` y la ingesta termina con error.
+- **Consulta:** `config/select_new_transactions.sql` devuelve esas columnas.
+- **Tópico:** `cash-collection.payment-transactions.v1` trae un mensaje JSON por transacción con esos campos. La clave es `payment_id`, de modo que las transacciones de un pago llegan en orden. Los importes viajan como texto para no perder precisión.
+
+Todos los campos son obligatorios. Una transacción incompleta o ilegible se guarda en `rejected_value`, y el pipeline termina con error hasta que llegue corregida o se borre la fila:
+
+```sql
+SELECT transaction_id, rejected_value, ingested_at
+FROM broads.t11_transaction_event
+WHERE rejected_value IS NOT NULL;
+```
+
+Una transacción repetida se cuenta una sola vez.

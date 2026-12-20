@@ -1,18 +1,12 @@
 """Caso de uso: generar el archivo TXT de una definición para una fecha de proceso."""
 
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
 from datetime import date
 
+from db_generator.application.generation_result import GenerationResult
 from db_generator.application.ports import DefinitionRepository, RecordSource, TxtStorage
 from db_generator.domain.errors import InvalidValueError
 from db_generator.domain.layout import Layout
-
-
-@dataclass(frozen=True)
-class GenerationResult:
-    location: str
-    records: int
 
 
 class _FormattedLines:

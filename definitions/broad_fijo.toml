@@ -32,7 +32,7 @@ SELECT
   credit_mode,
   credit_date,
   credit_time
-FROM cash_collection.broad_transaction
+FROM broads.broad_transaction
 WHERE payment_date = :process_date
 ORDER BY payment_id, transaction_number
 """

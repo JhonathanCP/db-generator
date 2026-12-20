@@ -8,7 +8,7 @@ import mssql_settings
 from db_generator.infrastructure.sql_script import run_sql_script
 
 MSSQL_JDBC_PACKAGE = "com.microsoft.sqlserver:mssql-jdbc:12.10.1.jre11"
-SCENARIO_SCRIPTS = Path(__file__).parents[1] / "sql" / "scenario"
+SQL_SCRIPTS = Path(__file__).parents[1] / "sql"
 KAFKA_PACKAGE = "org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.4"
 
 
@@ -54,10 +54,26 @@ def spark(tmp_path_factory):
 
 
 @pytest.fixture
-def scenario_tables(spark):
-    """Esquemas service_catalog y cash_collection vacíos, creados con los scripts reales."""
-    for script in sorted(SCENARIO_SCRIPTS.glob("*.sql")):
-        run_sql_script(spark, "spark_catalog", script)
+def source_tables(spark):
+    """Tablas del sistema de origen (service_catalog y cash_collection), vacías."""
+    _run_scripts(spark, "source")
     yield
-    for schema in ("cash_collection", "service_catalog"):
+    _drop_schemas(spark, "cash_collection", "service_catalog")
+
+
+@pytest.fixture
+def pipeline_tables(spark):
+    """Tablas propias del pipeline (broads), vacías."""
+    _run_scripts(spark, "pipeline")
+    yield
+    _drop_schemas(spark, "broads")
+
+
+def _run_scripts(spark, folder):
+    for script in sorted((SQL_SCRIPTS / folder).glob("*.sql")):
+        run_sql_script(spark, "spark_catalog", script)
+
+
+def _drop_schemas(spark, *schemas):
+    for schema in schemas:
         spark.sql(f"DROP SCHEMA IF EXISTS {schema} CASCADE")

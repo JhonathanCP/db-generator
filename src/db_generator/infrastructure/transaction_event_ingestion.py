@@ -1,38 +1,28 @@
-"""Ingesta de eventos de transacción (JSON, uno por mensaje) a ``t11_transaction_event``.
+"""Ingesta de eventos de transacción desde un tópico de Kafka (JSON, uno por mensaje).
 
 Es un adaptador de entrada hecho solo con Spark Structured Streaming: sin foreachBatch ni
 UDF (en serverless las funciones serializadas no encuentran los módulos del repositorio),
-ni sparkContext, RDD o _jvm.
+ni sparkContext, RDD o _jvm. Cada ejecución procesa lo pendiente y termina; un job continuo
+la relanza.
 """
 
-from dataclasses import dataclass
-from functools import reduce
+from typing import Protocol
 
-from pyspark.sql import Column, DataFrame, SparkSession
+from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as sf
-from pyspark.sql.types import StructType
 
-EVENT_TABLE = "cash_collection.t11_transaction_event"
-# Columnas que pone la ingesta; el resto de la tabla es el contrato del evento.
-_INGESTION_COLUMNS = ("rejected_value", "ingested_at")
+from db_generator.infrastructure.transaction_event_table import (
+    IngestionResult,
+    TransactionEventTable,
+)
+
 _EMPTY_MESSAGE = "(mensaje sin valor)"
 
 
-@dataclass(frozen=True)
-class IngestionResult:
-    accepted: int
-    rejected: int
-
-
-class FileEventStream:
-    """Archivos JSONL en una carpeta: una línea, un evento."""
-
-    def __init__(self, spark: SparkSession, directory: str) -> None:
-        self._spark = spark
-        self._directory = directory
-
+class EventStream(Protocol):
     def read(self) -> DataFrame:
-        return self._spark.readStream.text(self._directory)
+        """Streaming con una columna ``value``: el evento como texto JSON."""
+        ...
 
 
 class KafkaEventStream:
@@ -54,68 +44,31 @@ class KafkaEventStream:
         )
 
 
-class TransactionEventIngestion:
+class StreamIngestion:
     def __init__(
-        self,
-        spark: SparkSession,
-        catalog: str,
-        stream: FileEventStream | KafkaEventStream,
-        checkpoint_location: str,
+        self, table: TransactionEventTable, stream: EventStream, checkpoint_location: str
     ) -> None:
-        self._spark = spark
-        self._table = f"`{catalog}`.{EVENT_TABLE}"
+        self._table = table
         self._stream = stream
         self._checkpoint_location = checkpoint_location
 
-    def run(self, processing_interval: str | None = None) -> IngestionResult:
-        """Sin intervalo procesa lo pendiente y termina; con intervalo queda en ejecución."""
-        started_at = self._spark.sql("SELECT current_timestamp()").first()[0]
+    def run(self) -> IngestionResult:
+        started_at = self._table.clock()
         query = (
             self._parsed_events()
             .writeStream.outputMode("append")
             .option("checkpointLocation", self._checkpoint_location)
-            .trigger(**self._trigger(processing_interval))
-            .toTable(self._table)
+            .trigger(availableNow=True)
+            .toTable(self._table.name)
         )
         query.awaitTermination()
-        return self._count_ingested_since(started_at)
-
-    @staticmethod
-    def _trigger(processing_interval: str | None) -> dict[str, object]:
-        if processing_interval:
-            return {"processingTime": processing_interval}
-        return {"availableNow": True}
+        return self._table.count_since(started_at)
 
     def _parsed_events(self) -> DataFrame:
-        table_schema = self._spark.table(self._table).schema
-        # El esquema del JSON sale de la tabla: una sola fuente de verdad del contrato.
-        event_schema = StructType(
-            [field for field in table_schema if field.name not in _INGESTION_COLUMNS]
-        )
-        raw = self._stream.read()
-        event = sf.from_json("value", event_schema)
+        schema = self._table.contract_schema
+        event = sf.from_json("value", schema)
         # Un JSON ilegible da un evento nulo, y un campo ausente o ilegible da una columna nula.
-        has_missing = reduce(
-            Column.__or__, (event[field.name].isNull() for field in event_schema.fields)
-        )
-        columns = [event[field.name].alias(field.name) for field in event_schema.fields]
-        return raw.select(
-            *columns,
-            # Kafka admite mensajes sin valor: sin este texto pasarían por aceptados.
-            sf.when(has_missing, sf.coalesce("value", sf.lit(_EMPTY_MESSAGE))).alias(
-                "rejected_value"
-            ),
-            sf.current_timestamp().alias("ingested_at"),
-        )
-
-    def _count_ingested_since(self, started_at: object) -> IngestionResult:
-        counts = (
-            self._spark.table(self._table)
-            .where(sf.col("ingested_at") >= sf.lit(started_at))
-            .agg(
-                sf.count_if(sf.col("rejected_value").isNull()).alias("accepted"),
-                sf.count_if(sf.col("rejected_value").isNotNull()).alias("rejected"),
-            )
-            .first()
-        )
-        return IngestionResult(accepted=counts["accepted"], rejected=counts["rejected"])
+        contract_columns = [event[field.name].alias(field.name) for field in schema.fields]
+        # Kafka admite mensajes sin valor: sin este texto pasarían por aceptados.
+        original = sf.coalesce(sf.col("value"), sf.lit(_EMPTY_MESSAGE))
+        return self._stream.read().select(*self._table.rows_to_store(contract_columns, original))

@@ -9,6 +9,7 @@ from db_generator.domain.definition import TxtDefinition
 from db_generator.domain.errors import InvalidDefinitionError
 from db_generator.domain.fields import DateField, DecimalField, Field, IntegerField, TextField
 from db_generator.domain.layout import DelimitedLayout, FixedWidthLayout, Layout, LineEnding
+from db_generator.infrastructure.toml_values import optional, reject_unknown_keys, required
 
 _DEFINITION_KEYS = {"query", "path", "encoding", "line_ending", "fields", "delimiter"}
 _COMMON_FIELD_KEYS = {"name", "type", "length", "nullable"}
@@ -36,11 +37,11 @@ class TomlDefinitionRepository:
     def get(self, name: str) -> TxtDefinition:
         raw = self._read(name)
         where = f"Definición '{name}'"
-        _reject_unknown_keys(raw, _DEFINITION_KEYS, where)
+        reject_unknown_keys(raw, _DEFINITION_KEYS, where)
         return TxtDefinition(
             name=name,
-            query=_required(raw, "query", str, where),
-            path_pattern=_required(raw, "path", str, where),
+            query=required(raw, "query", str, where),
+            path_pattern=required(raw, "path", str, where),
             layout=_parse_layout(raw, where),
         )
 
@@ -63,16 +64,16 @@ class TomlDefinitionRepository:
 
 
 def _parse_layout(raw: Mapping[str, Any], where: str) -> Layout:
-    raw_fields = _required(raw, "fields", list, where)
+    raw_fields = required(raw, "fields", list, where)
     common = {
         "fields": tuple(
             _parse_field(item, position, where) for position, item in enumerate(raw_fields)
         ),
-        "encoding": _required(raw, "encoding", str, where),
-        "line_ending": _parse_line_ending(_required(raw, "line_ending", str, where), where),
+        "encoding": required(raw, "encoding", str, where),
+        "line_ending": _parse_line_ending(required(raw, "line_ending", str, where), where),
     }
     if "delimiter" in raw:
-        return DelimitedLayout(delimiter=_required(raw, "delimiter", str, where), **common)
+        return DelimitedLayout(delimiter=required(raw, "delimiter", str, where), **common)
     return FixedWidthLayout(**common)
 
 
@@ -90,51 +91,24 @@ def _parse_field(raw: object, position: int, definition_where: str) -> Field:
     where = f"{definition_where}, fields[{position}]"
     if not isinstance(raw, dict):
         raise InvalidDefinitionError(f"{where}: cada campo debe ser una tabla.")
-    type_name = _required(raw, "type", str, where)
+    type_name = required(raw, "type", str, where)
     if type_name not in _FIELD_TYPES:
         valid = ", ".join(_FIELD_TYPES)
         raise InvalidDefinitionError(f"{where}: 'type' debe ser uno de {valid}, no '{type_name}'.")
     field_class, required_keys, optional_keys = _FIELD_TYPES[type_name]
-    _reject_unknown_keys(
+    reject_unknown_keys(
         raw, _COMMON_FIELD_KEYS | required_keys.keys() | optional_keys.keys(), where
     )
     own_arguments = {
-        argument: _required(raw, key, expected, where)
+        argument: required(raw, key, expected, where)
         for key, (argument, expected) in required_keys.items()
     } | {
-        argument: _optional(raw, key, expected, default, where)
+        argument: optional(raw, key, expected, default, where)
         for key, (argument, expected, default) in optional_keys.items()
     }
     return field_class(
-        name=_required(raw, "name", str, where),
-        length=_required(raw, "length", int, where),
-        nullable=_optional(raw, "nullable", bool, False, where),
+        name=required(raw, "name", str, where),
+        length=required(raw, "length", int, where),
+        nullable=optional(raw, "nullable", bool, False, where),
         **own_arguments,
     )
-
-
-def _required[T](table: Mapping[str, Any], key: str, expected: type[T], where: str) -> T:
-    if key not in table:
-        raise InvalidDefinitionError(f"{where}: falta la clave '{key}'.")
-    return _typed(table[key], key, expected, where)
-
-
-def _optional[T](
-    table: Mapping[str, Any], key: str, expected: type[T], default: T, where: str
-) -> T:
-    return _typed(table[key], key, expected, where) if key in table else default
-
-
-def _typed[T](value: Any, key: str, expected: type[T], where: str) -> T:
-    # type() y no isinstance: en TOML un booleano no es un entero.
-    if type(value) is not expected:
-        raise InvalidDefinitionError(
-            f"{where}: '{key}' debe ser de tipo {expected.__name__}, no {type(value).__name__}."
-        )
-    return value
-
-
-def _reject_unknown_keys(table: Mapping[str, Any], allowed: set[str], where: str) -> None:
-    unknown = sorted(set(table) - allowed)
-    if unknown:
-        raise InvalidDefinitionError(f"{where}: claves desconocidas: {', '.join(unknown)}.")

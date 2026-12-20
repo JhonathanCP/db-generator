@@ -1,4 +1,4 @@
-"""Eventos JSONL -> tabla de eventos -> los dos broads, con los bytes escritos a mano."""
+"""Eventos (JSONL, en lugar del tópico) -> t11 -> los dos broads, con los bytes escritos a mano."""
 
 from datetime import date
 from pathlib import Path
@@ -20,9 +20,9 @@ PROCESS_DATE = date(2024, 3, 5)
 
 
 @pytest.fixture
-def generate(spark, ingest, events_dir, tmp_path):
+def generate(spark, ingest_events, events_dir, tmp_path):
     (events_dir / "events.jsonl").write_text(as_jsonl(EVENTS), encoding="utf-8")
-    ingest()
+    ingest_events()
     output = tmp_path / "out"
     use_case = build_generate_txt_file(spark, "spark_catalog", str(output), DEFINITIONS_DIR)
     return use_case.execute, output

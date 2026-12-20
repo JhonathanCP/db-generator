@@ -22,13 +22,17 @@ dev = [
     "pymssql",
 ]
 
+[tool.hatch.build]
+# El simulador se instala solo en desarrollo: no forma parte del paquete.
+dev-mode-dirs = ["src", "simulator/src"]
+
 [tool.hatch.build.targets.wheel]
-packages = ["src/db_generator", "src/payment_simulator"]
+packages = ["src/db_generator"]
 
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["src", "tests"]
+src = ["src", "tests", "simulator/src", "simulator/tests"]
 # Databricks inyecta dbutils y spark en los notebooks.
 builtins = ["dbutils", "spark"]
 
@@ -38,10 +42,12 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 
 [tool.ruff.lint.per-file-ignores]
 # Los notebooks añaden src/ a sys.path antes de importar el paquete.
-"notebooks/*.py" = ["E402"]
+"**/notebooks/*.py" = ["E402"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "simulator/tests"]
+# fake_dbutils y las demás ayudas de tests/ también las usa el simulador.
+pythonpath = ["tests"]
 addopts = "--strict-markers"
 markers = [
     "azurite: requiere el emulador de blob (variable AZURITE=1)",
@@ -50,27 +56,26 @@ markers = [
 ]
 
 [tool.importlinter]
-root_packages = ["db_generator", "payment_simulator"]
+root_package = "db_generator"
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
 name = "Capas de la arquitectura hexagonal"
 type = "layers"
-containers = ["db_generator", "payment_simulator"]
-layers = ["infrastructure", "application", "domain"]
+layers = [
+    "db_generator.infrastructure",
+    "db_generator.application",
+    "db_generator.domain",
+]
 
 [[tool.importlinter.contracts]]
 name = "Dominio y aplicacion no dependen de frameworks"
 type = "forbidden"
-source_modules = [
-    "db_generator.domain",
-    "db_generator.application",
-    "payment_simulator.domain",
-    "payment_simulator.application",
-]
+source_modules = ["db_generator.domain", "db_generator.application"]
 forbidden_modules = ["pyspark", "azure", "confluent_kafka"]
 
 [[tool.importlinter.contracts]]
-name = "El generador no depende del simulador, ni al reves"
-type = "independence"
-modules = ["db_generator", "payment_simulator"]
+name = "El pipeline no conoce al simulador"
+type = "forbidden"
+source_modules = ["db_generator"]
+forbidden_modules = ["payment_simulator"]

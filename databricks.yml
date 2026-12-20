@@ -2,73 +2,73 @@ bundle:
   name: db-generator
 
 variables:
-  catalog:
-    description: Catálogo de Unity Catalog con los esquemas service_catalog y cash_collection.
-  files:
-    description: Volumen para eventos, checkpoints y broads.
-  kafka_bootstrap_servers:
-    description: Servidores de Kafka (host:puerto). Vacío para leer los eventos de archivos.
-    default: ""
+  environment:
+    description: Archivo de propiedades que se usa, config/<environment>.toml.
+  frequency:
+    description: Cada cuánto corre el pipeline, en formato Quartz y hora de Lima. Por defecto, cada hora.
+    default: "0 0 * * * ?"
 
 resources:
   jobs:
-    generate_broads:
-      name: generate_broads
+    run_pipeline:
+      name: run_pipeline
+      # Una pasada a la vez: dos a la vez compartirían el checkpoint del tópico.
+      max_concurrent_runs: 1
+      schedule:
+        quartz_cron_expression: ${var.frequency}
+        timezone_id: America/Lima
+        pause_status: UNPAUSED
       parameters:
-        - name: process_date
+        - name: environment
+          default: ${var.environment}
+        # Vacío usa el interruptor de config/<environment>.toml.
+        - name: source
           default: ""
-        - name: catalog
-          default: ${var.catalog}
-        - name: kafka_bootstrap_servers
-          default: ${var.kafka_bootstrap_servers}
-        - name: topic
-          default: cash-collection.payment-transactions.v1
-        - name: events_path
-          default: ${var.files}/events
-        - name: checkpoint_path
-          default: ${var.files}/checkpoints
-        - name: destination
-          default: ${var.files}/broads
       tasks:
-        - task_key: ingest_transactions
+        - task_key: run_pipeline
           notebook_task:
-            notebook_path: notebooks/ingest_transactions.py
-        - task_key: broad_fijo
-          depends_on:
-            - task_key: ingest_transactions
-          notebook_task:
-            notebook_path: notebooks/generate_txt.py
-            base_parameters:
-              definition: broad_fijo
-        - task_key: broad_datalake
-          depends_on:
-            - task_key: ingest_transactions
-          notebook_task:
-            notebook_path: notebooks/generate_txt.py
-            base_parameters:
-              definition: broad_datalake
+            notebook_path: notebooks/run_pipeline.py
 
 targets:
   free:
     mode: development
     default: true
     variables:
-      catalog: workspace
-      files: /Volumes/workspace/cash_collection/files
+      environment: free
     resources:
       jobs:
-        # El simulador solo se despliega aquí: nunca debe correr junto a datos reales.
-        run_scenario:
-          name: run_scenario
+        # El simulador hace de sistema de origen: nunca debe correr junto a datos reales.
+        simulate_payments:
+          name: simulate_payments
+          parameters:
+            - name: environment
+              default: free
           tasks:
-            - task_key: run_scenario
+            - task_key: simulate_payments
               notebook_task:
-                notebook_path: notebooks/run_scenario.py
+                notebook_path: simulator/notebooks/simulate_payments.py
 
   azure:
     mode: production
     workspace:
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+    sync:
+      exclude:
+        - simulator/**
     variables:
-      catalog: recaudacion
-      files: /Volumes/archivos/txt/salida
+      environment: azure
+    resources:
+      jobs:
+        # Consumo 24/7 del tópico. Para usarlo: source = "kafka" y always_on = true en
+        # config/azure.toml, y pause_status: UNPAUSED aquí.
+        consume_topic:
+          name: consume_topic
+          continuous:
+            pause_status: PAUSED
+          parameters:
+            - name: environment
+              default: azure
+          tasks:
+            - task_key: consume_topic
+              notebook_task:
+                notebook_path: notebooks/consume_topic.py

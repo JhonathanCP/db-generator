@@ -1,0 +1,29 @@
+[importlinter]
+root_package = payment_simulator
+include_external_packages = True
+
+[importlinter:contract:layers]
+name = Capas de la arquitectura hexagonal
+type = layers
+layers =
+    payment_simulator.infrastructure
+    payment_simulator.application
+    payment_simulator.domain
+
+[importlinter:contract:frameworks]
+name = Dominio y aplicacion no dependen de frameworks
+type = forbidden
+source_modules =
+    payment_simulator.domain
+    payment_simulator.application
+forbidden_modules =
+    pyspark
+    confluent_kafka
+
+[importlinter:contract:pipeline]
+name = El simulador no importa el pipeline
+type = forbidden
+source_modules =
+    payment_simulator
+forbidden_modules =
+    db_generator
