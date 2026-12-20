@@ -14,6 +14,8 @@ REPOSITORY_ROOT = Path(__file__).parents[2]
 # Copia de config/free.toml con catálogos locales y rutas temporales.
 TEST_CONFIGURATION = """
 source = "{source}"
+engine = "python"
+parquet_staging = "{parquet_staging}"
 catalog = "spark_catalog"
 managed_volume = "workspace.broads.files"
 destination = "{destination}"
@@ -86,6 +88,7 @@ def run_notebook(spark_without_volumes, pipeline_tables, tmp_path, monkeypatch):
             TEST_CONFIGURATION.format(
                 source=source,
                 destination=output,
+                parquet_staging=tmp_path / "staging",
                 checkpoint=tmp_path / "checkpoints" / "kafka",
                 start_date=date.today() - timedelta(days=10),
                 always_on=str(always_on).lower(),

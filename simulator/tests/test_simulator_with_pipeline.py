@@ -11,6 +11,7 @@ import confluent_kafka
 import pytest
 
 from db_generator.infrastructure import bootstrap
+from db_generator.infrastructure.pipeline_settings import EngineName
 from fake_dbutils import FakeDbutils, SparkWithoutVolumes
 
 REPOSITORY_ROOT = Path(__file__).parents[2]
@@ -49,7 +50,7 @@ class TopicFolder:
 
 @pytest.fixture
 def broads_folder(tmp_path):
-    return tmp_path / "broads"
+    return tmp_path / "broads_incrementales"
 
 
 @pytest.fixture
@@ -101,8 +102,8 @@ def simulate(run_notebook):
 
 @pytest.fixture
 def run_pipeline(run_notebook):
-    def run(source: str = "") -> dict:
-        return run_notebook("notebooks/run_pipeline", source=source)
+    def run(source: str = "", engine: str = "") -> dict:
+        return run_notebook("notebooks/run_pipeline", source=source, engine=engine)
 
     return run
 
@@ -165,18 +166,35 @@ def test_both_broads_match_every_transaction_of_the_source(
     assert datalake_rows(broads_folder) == stored
 
 
-def test_each_pass_brings_only_the_new_payments(simulate, run_pipeline, spark, broads_folder):
+def test_each_pass_appends_only_the_new_payments(simulate, run_pipeline, spark, broads_folder):
     first = simulate(payments=40)
     assert run_pipeline()["accepted"] == first["transactions"]
+    written = {name: (broads_folder / name).read_bytes() for name in (FIXED_BROAD, DATALAKE_BROAD)}
 
     without_news = run_pipeline()
     second = simulate(payments=40)
     with_news = run_pipeline()
 
     assert (without_news["accepted"], without_news["broads"]) == (0, [])
-    assert with_news["accepted"] == second["transactions"]
+    assert [broad["records"] for broad in with_news["broads"]] == [second["transactions"]] * 2
+    for name, content in written.items():
+        assert (broads_folder / name).read_bytes().startswith(content)
     stored = stored_transactions(spark)
     assert len(stored) == first["transactions"] + second["transactions"]
+    assert fixed_rows(broads_folder) == stored
+    assert datalake_rows(broads_folder) == stored
+
+
+def test_the_engine_can_change_at_every_pass_of_the_day(
+    simulate, run_pipeline, spark, broads_folder
+):
+    used = []
+    for engine in EngineName:
+        simulate(payments=15)
+        used.append(run_pipeline(engine=engine.value)["engine"])
+
+    stored = stored_transactions(spark)
+    assert used == ["python", "pandas", "polars", "polars_parquet", "spark"]
     assert fixed_rows(broads_folder) == stored
     assert datalake_rows(broads_folder) == stored
 

@@ -1,29 +1,46 @@
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from db_generator.infrastructure.bootstrap import build_generate_txt_file
+from db_generator.application.append_pending_broads import AppendPendingBroads
+from db_generator.application.rebuild_broad import RebuildBroad
+from db_generator.infrastructure.bootstrap import (
+    build_pending_broads,
+    build_rebuild_broad,
+    load_pipeline_settings,
+)
 
+REPOSITORY_ROOT = Path(__file__).parents[2]
 BLOB_URL = "https://cuenta.blob.core.windows.net/contenedor"
 
 
-def test_blob_destination_requires_a_credential(tmp_path):
+def settings_with(destination: str):
+    return replace(load_pipeline_settings(REPOSITORY_ROOT, "free"), destination=destination)
+
+
+@pytest.mark.parametrize("build", [build_pending_broads, build_rebuild_broad])
+def test_blob_destination_requires_a_credential(build):
     with pytest.raises(ValueError, match="credencial"):
-        build_generate_txt_file(None, "workspace", BLOB_URL, tmp_path)
+        build(None, settings_with(BLOB_URL), REPOSITORY_ROOT)
 
 
-def test_blob_destination_with_credential_is_built(tmp_path):
-    use_case = build_generate_txt_file(None, "workspace", BLOB_URL, tmp_path, "clave")
+def test_blob_destination_with_credential_is_built():
+    settings = settings_with(BLOB_URL)
 
-    assert use_case is not None
+    assert isinstance(
+        build_pending_broads(None, settings, REPOSITORY_ROOT, "clave"), AppendPendingBroads
+    )
+    assert isinstance(build_rebuild_broad(None, settings, REPOSITORY_ROOT, "clave"), RebuildBroad)
 
 
-def test_volume_destination_needs_no_credential(tmp_path):
-    use_case = build_generate_txt_file(None, "workspace", "/Volumes/a/b/c", tmp_path)
+def test_volume_destination_needs_no_credential():
+    settings = settings_with("/Volumes/a/b/c")
 
-    assert use_case is not None
+    assert isinstance(build_pending_broads(None, settings, REPOSITORY_ROOT), AppendPendingBroads)
+    assert isinstance(build_rebuild_broad(None, settings, REPOSITORY_ROOT), RebuildBroad)
 
 
 def test_modules_import_without_azure_installed():

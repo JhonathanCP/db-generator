@@ -1,5 +1,7 @@
 # db-generator
 
+> Rama `feature/incremental-cinco-motores`: el archivo de cada día crece con lo nuevo y hay cinco motores para armar las líneas. En `master`, cada pasada regenera el archivo completo con un solo motor.
+
 Genera los archivos TXT de recaudación (broads) y los deja en un blob storage. Se ejecuta en Databricks.
 
 > Este repositorio es público. No subas datos reales, credenciales ni estructuras internas de una empresa. Todo lo que hay aquí es ficticio.
@@ -12,7 +14,7 @@ Genera los archivos TXT de recaudación (broads) y los deja en un blob storage. 
  tópico de Kafka ──┘   (tabla t11)        (tabla ancha)     └─> broad Data Lake (con palotes)
 ```
 
-Cada pasada del pipeline trae los pagos nuevos y vuelve a generar los archivos de los días que recibieron pagos. Si no hay novedades, no reescribe nada. El modelo está en [docs/modelo-datos.md](docs/modelo-datos.md).
+Cada pasada del pipeline trae los pagos nuevos y los agrega al final del archivo de su día. Si no hay novedades, no escribe nada. El modelo está en [docs/modelo-datos.md](docs/modelo-datos.md).
 
 | Broad | Definición | Formato |
 |---|---|---|
@@ -37,13 +39,60 @@ source = "select"   # o "kafka"
 
 Para probar el otro modo una sola vez, sin tocar el archivo, usa el parámetro `source` del notebook o del job. Al cambiar de modo no se duplica nada.
 
+## Archivo incremental
+
+Hay un archivo por día y por definición. Cada pasada agrega al final solo las transacciones que le faltan, y las líneas que ya estaban no cambian.
+
+- **Orden:** dentro de cada pasada las líneas van ordenadas por pago, pero el archivo completo queda en orden de llegada.
+- **Pago tardío:** se agrega al archivo de su día, aunque sea de ayer.
+- **Corte a mitad de camino:** la tabla `broads.t13_broad_append` guarda hasta qué byte está confirmado cada archivo. Si una pasada se corta, la siguiente descarta lo que quedó sin confirmar y no duplica transacciones.
+- **Ingestas solapadas:** en cada pasada se compara cuántas transacciones tiene el archivo con cuántas se recibieron. Si falta alguna, termina con error en lugar de omitirla.
+- **Archivo movido, borrado o recortado:** la pasada lo detecta y termina con error, sin tocar los demás días. `notebooks/rebuild_broad` lo rehace desde cero. No lo edites a mano: un cambio que conserve el tamaño no se detecta.
+
+Cómo se agrega depende del destino:
+
+| `destination` | Qué viaja en cada pasada |
+|---|---|
+| URL `https` de un contenedor de blob | Solo lo nuevo, con un append blob |
+| Volumen `/Volumes/...` | El archivo completo. Databricks no permite agregar sobre un volumen, así que se copia a disco local, se agrega ahí y se vuelve a copiar |
+
+En los dos casos, Spark y el motor procesan solo las transacciones nuevas.
+
+## Los cinco motores
+
+La propiedad `engine` decide quién arma las líneas. Los cinco generan exactamente los mismos bytes y rechazan los mismos datos, así que se puede cambiar de motor en cualquier momento, incluso a mitad del día.
+
+| `engine` | Cómo trabaja | Memoria de Python |
+|---|---|---|
+| `python` | Registro a registro, con las reglas del dominio. Es la referencia | Constante |
+| `pandas` | Por columnas | Crece con lo nuevo de la pasada |
+| `polars` | Por columnas; Spark le pasa los datos en memoria | Crece con lo nuevo de la pasada |
+| `polars_parquet` | Por columnas; Spark deja los datos en Parquet y Polars los lee por partes | Crece con cada parte |
+| `spark` | Spark arma la línea y Python la escribe | Constante |
+
+Medido con Spark local de 2 núcleos, para el broad fijo. En Databricks los tiempos serán otros:
+
+| `engine` | Día completo, 1 011 252 transacciones | Pasada con 1 000 nuevas sobre ese día |
+|---|---|---|
+| `python` | 92 s | 6,7 s |
+| `pandas` | 21 s | 6,4 s |
+| `polars` | 11 s | 6,4 s |
+| `polars_parquet` | 12 s | 6,1 s |
+| `spark` | 41 s | 6,1 s |
+
+En las pasadas normales el motor casi no cambia el tiempo. Se nota en la primera carga, al rehacer un día completo o si llegan muchas transacciones de golpe.
+
+Para probar otro motor una sola vez, usa el parámetro `engine` del notebook o del job. `notebooks/compare_engines` mide los cinco con tus datos, sin escribir en el destino, y comprueba que coincidan.
+
+Si un motor rápido encuentra un dato inválido, el de referencia vuelve a recorrer la ventana para decir en qué registro y campo está.
+
 ## Cada cuánto corre
 
 El job `run_pipeline` corre cada hora en los dos modos. La frecuencia es la variable `frequency` de `databricks.yml`.
 
 Con Kafka tampoco hace falta un proceso encendido todo el día. El tópico guarda los mensajes y cada pasada continúa donde quedó la anterior, siempre que la retención del tópico sea mayor que la frecuencia.
 
-Si necesitas consumir sin pausa, pon `source = "kafka"` y `always_on = true`, y activa el job `consume_topic` cambiando su `pause_status` a `UNPAUSED` en `databricks.yml`. Ese job solo trae los pagos; `run_pipeline` sigue generando los archivos.
+Si necesitas consumir sin pausa, pon `source = "kafka"` y `always_on = true`, y activa el job `consume_topic` cambiando su `pause_status` a `UNPAUSED` en `databricks.yml`. Ese job solo trae los pagos; `run_pipeline` sigue escribiendo los archivos.
 
 ## Probar en Databricks Free Edition
 
@@ -51,7 +100,7 @@ Si necesitas consumir sin pausa, pon `source = "kafka"` y `always_on = true`, y 
 2. En **Workspace**, crea una **Git folder** con la URL de este repositorio.
 3. Si no tienes pagos, ejecuta `simulator/notebooks/simulate_payments.py`.
 4. Ejecuta `notebooks/run_pipeline.py`.
-5. Descarga los archivos desde **Catalog > workspace > broads > files > broads**.
+5. Descarga los archivos desde **Catalog > workspace > broads > files > broads_incrementales**.
 
 Para que corra solo, crea un job en **Jobs & Pipelines** con el notebook `run_pipeline` y un horario.
 
@@ -59,9 +108,10 @@ La edición gratuita no es para uso comercial. Los notebooks piden el entorno se
 
 | Notebook | Qué hace |
 |---|---|
-| `notebooks/run_pipeline` | Una pasada completa: trae pagos y genera los archivos pendientes |
+| `notebooks/run_pipeline` | Una pasada completa: trae pagos y los agrega a los archivos |
 | `notebooks/consume_topic` | Solo consume el tópico, para el job continuo |
-| `notebooks/generate_txt` | Regenera a mano un archivo de una fecha |
+| `notebooks/rebuild_broad` | Rehace desde cero el archivo de una fecha |
+| `notebooks/compare_engines` | Compara los cinco motores con los datos de un día |
 
 ## Simulador (opcional)
 
@@ -99,10 +149,11 @@ El código es hexagonal: `domain`, `application` e `infrastructure`. `lint-impor
 
 ## Cuando algo falla
 
-El pipeline genera todo lo que puede y termina con error, para que el job avise, en dos casos:
+El pipeline escribe todo lo que puede y termina con error, para que el job avise, en tres casos:
 
 - **Una transacción llegó incompleta.** Queda en `broads.t11_transaction_event`, columna `rejected_value`. Al llegar corregida se incluye sola. Si el mensaje no tiene arreglo, borra esa fila.
-- **Un dato no cabe en el formato.** El archivo de ese día no se genera y los demás días sí. El error indica el registro y el campo, pero no el valor, para no dejar datos sensibles en los logs.
+- **Un archivo no está como lo dejó la última pasada.** Se rehace con `notebooks/rebuild_broad`.
+- **Un dato no cabe en el formato.** Al archivo de ese día no se le agrega nada y a los demás sí. El error indica el registro y el campo, pero no el valor, para no dejar datos sensibles en los logs.
 
 ## Reglas de formato
 
@@ -121,7 +172,7 @@ Tampoco se aceptan negativos, saltos de línea dentro de un texto, caracteres qu
 
 ## Agregar un archivo
 
-Copia una definición, cambia la consulta, la ruta y los campos, y agrega su nombre a `broads` en la configuración. La consulta usa `esquema.tabla`, sin catálogo, y recibe la fecha de pago como `:process_date`.
+Copia una definición, cambia la consulta, la ruta y los campos, y agrega su nombre a `broads` en la configuración. La consulta usa `esquema.tabla`, sin catálogo. Recibe la fecha de pago como `:process_date` y debe conservar el filtro de `ingestion_order`, que es lo que limita cada pasada a lo nuevo.
 
 ## Probar en local
 

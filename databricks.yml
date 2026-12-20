@@ -24,6 +24,9 @@ resources:
         # Vacío usa el interruptor de config/<environment>.toml.
         - name: source
           default: ""
+        # Vacío usa el motor de config/<environment>.toml.
+        - name: engine
+          default: ""
       tasks:
         - task_key: run_pipeline
           notebook_task:

@@ -5,12 +5,22 @@
 #   "kafka"   consume el tópico
 source = "select"
 
+# MOTOR: quién arma las líneas del archivo. Los cinco generan exactamente los mismos bytes.
+#   "python"          registro a registro; memoria constante y es la referencia de los demás
+#   "pandas"          por columnas; carga en memoria lo nuevo de la pasada
+#   "polars"          por columnas; Spark le pasa los datos en memoria
+#   "polars_parquet"  por columnas; Spark deja los datos en Parquet y Polars los lee de ahí
+#   "spark"           Spark arma las líneas; memoria constante en Python
+engine = "python"
+# Carpeta de paso del motor polars_parquet; se limpia sola.
+parquet_staging = "/Volumes/workspace/broads/files/staging"
+
 # Donde el pipeline guarda sus propias tablas (esquema broads).
 catalog = "workspace"
 # Volumen que se crea si no existe. Quita la línea si el volumen lo administra otro equipo.
 managed_volume = "workspace.broads.files"
 # Donde se dejan los archivos: un volumen o la URL https de un contenedor de blob.
-destination = "/Volumes/workspace/broads/files/broads"
+destination = "/Volumes/workspace/broads/files/broads_incrementales"
 broads = ["broad_fijo", "broad_datalake"]
 
 [select]

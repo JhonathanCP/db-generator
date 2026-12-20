@@ -13,6 +13,8 @@ from db_generator.infrastructure.toml_values import optional, reject_unknown_key
 
 _PIPELINE_KEYS = {
     "source",
+    "engine",
+    "parquet_staging",
     "catalog",
     "managed_volume",
     "destination",
@@ -31,6 +33,16 @@ class PaymentSource(StrEnum):
 
     SELECT = "select"
     KAFKA = "kafka"
+
+
+class EngineName(StrEnum):
+    """Quién arma las líneas del archivo."""
+
+    PYTHON = "python"
+    PANDAS = "pandas"
+    POLARS = "polars"
+    POLARS_PARQUET = "polars_parquet"
+    SPARK = "spark"
 
 
 @dataclass(frozen=True)
@@ -57,6 +69,8 @@ class BlobSecret:
 @dataclass(frozen=True)
 class PipelineSettings:
     source: PaymentSource
+    engine: EngineName
+    parquet_staging: str
     catalog: str
     managed_volume: str | None
     destination: str
@@ -67,7 +81,13 @@ class PipelineSettings:
 
     def with_source(self, source: str) -> Self:
         """Las mismas propiedades con otro origen; vacío conserva el del archivo."""
-        return replace(self, source=_parse_source(source)) if source else self
+        return (
+            replace(self, source=_parse_choice("source", PaymentSource, source)) if source else self
+        )
+
+    def with_engine(self, engine: str) -> Self:
+        """Las mismas propiedades con otro motor; vacío conserva el del archivo."""
+        return replace(self, engine=_parse_choice("engine", EngineName, engine)) if engine else self
 
 
 def read_pipeline_settings(file: Path) -> PipelineSettings:
@@ -80,7 +100,9 @@ def read_pipeline_settings(file: Path) -> PipelineSettings:
         raise InvalidDefinitionError(f"{where}: TOML inválido ({error}).") from error
     reject_unknown_keys(raw, _PIPELINE_KEYS, where)
     return PipelineSettings(
-        source=_parse_source(required(raw, "source", str, where)),
+        source=_parse_choice("source", PaymentSource, required(raw, "source", str, where)),
+        engine=_parse_choice("engine", EngineName, required(raw, "engine", str, where)),
+        parquet_staging=required(raw, "parquet_staging", str, where),
         catalog=required(raw, "catalog", str, where),
         managed_volume=optional(raw, "managed_volume", str, None, where),
         destination=required(raw, "destination", str, where),
@@ -91,12 +113,13 @@ def read_pipeline_settings(file: Path) -> PipelineSettings:
     )
 
 
-def _parse_source(text: str) -> PaymentSource:
+def _parse_choice[T: StrEnum](key: str, choices: type[T], text: str) -> T:
     try:
-        return PaymentSource(text)
+        return choices(text)
     except ValueError:
-        valid = ", ".join(PaymentSource)
-        raise InvalidDefinitionError(f"'source' debe ser uno de {valid}, no '{text}'.") from None
+        raise InvalidDefinitionError(
+            f"'{key}' debe ser uno de {', '.join(choices)}, no '{text}'."
+        ) from None
 
 
 def _parse_select(raw: Mapping[str, Any], where: str) -> SelectSettings:

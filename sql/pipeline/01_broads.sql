@@ -35,19 +35,26 @@ CREATE TABLE IF NOT EXISTS broads.t11_transaction_event (
   ingested_at TIMESTAMP
 ) COMMENT 'Transacciones recibidas por consulta o por el tópico, incluidas repetidas y rechazadas';
 
-CREATE TABLE IF NOT EXISTS broads.t12_broad_generation (
+-- t12 es de la versión que regenera el archivo completo, y esta usa su propia tabla para que
+-- ambas puedan convivir en el mismo catálogo.
+CREATE TABLE IF NOT EXISTS broads.t13_broad_append (
   definition STRING COMMENT 'Nombre del archivo en definitions/, sin extensión',
   payment_date DATE,
-  ingested_until TIMESTAMP COMMENT 'Última transacción incluida, según su ingested_at',
+  ingested_until BIGINT COMMENT 'Mayor ingestion_order incluido en el archivo',
   location STRING,
-  records BIGINT,
-  generated_at TIMESTAMP
-) COMMENT 'Archivos generados: un día está pendiente si recibió transacciones después de ingested_until';
+  records BIGINT COMMENT 'Transacciones agregadas en esta pasada',
+  file_size BIGINT COMMENT 'Bytes del archivo después de esta pasada',
+  file_records BIGINT COMMENT 'Transacciones del archivo después de esta pasada',
+  appended_at TIMESTAMP
+) COMMENT 'Pasadas que agregaron transacciones a un archivo. La última fila de cada día manda';
 
 -- Tabla ancha de la que salen los broads: una fila por transacción, sin repetidos ni rechazados.
 -- payment_date va en PARTITION BY para que el filtro por fecha no recorra toda la tabla.
 CREATE OR REPLACE VIEW broads.broad_transaction AS
-SELECT * EXCEPT (rejected_value, ingested_at, event_order)
+-- ingestion_order son microsegundos: ordena las llegadas sin depender de la zona horaria.
+SELECT
+  * EXCEPT (rejected_value, ingested_at, event_order),
+  unix_micros(ingested_at) AS ingestion_order
 FROM (
   SELECT
     *,

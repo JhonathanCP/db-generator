@@ -8,10 +8,11 @@ from pathlib import Path
 
 import pymssql
 import pytest
+from pipeline_wiring import local_appender
 from sample_data import EXPECTED_BYTES, PROCESS_DATE, RELATIVE_PATH, ROWS
 
 import mssql_settings
-from db_generator.infrastructure.bootstrap import build_generate_txt_file
+from db_generator.application.ports import PendingAppend, TransactionWindow
 
 pytestmark = [
     pytest.mark.sqlserver,
@@ -61,9 +62,11 @@ def movimientos_in_sqlserver():
 def test_same_definition_runs_against_the_sqlserver_catalog(
     spark, tmp_path, movimientos_in_sqlserver
 ):
-    use_case = build_generate_txt_file(spark, "sqlserver", str(tmp_path), DEFINITIONS_DIR)
+    appender = local_appender(spark, "sqlserver", tmp_path, DEFINITIONS_DIR)
 
-    result = use_case.execute("movimientos", PROCESS_DATE)
+    result = appender.execute(
+        "movimientos", PendingAppend(TransactionWindow(PROCESS_DATE, 0, 0), 0)
+    )
 
     assert (tmp_path / RELATIVE_PATH).read_bytes() == EXPECTED_BYTES
     assert result.records == 3

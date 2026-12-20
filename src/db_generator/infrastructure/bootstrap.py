@@ -5,18 +5,19 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from db_generator.application.generate_pending_broads import GeneratePendingBroads
-from db_generator.application.generate_txt_file import GenerateTxtFile
+from db_generator.application.append_pending_broads import AppendPendingBroads
+from db_generator.application.append_transactions import AppendTransactions
 from db_generator.application.ports import TxtStorage
+from db_generator.application.rebuild_broad import RebuildBroad
 from db_generator.domain.errors import InvalidDefinitionError
+from db_generator.infrastructure.engines import build_engine
 from db_generator.infrastructure.pipeline_settings import (
     PaymentSource,
     PipelineSettings,
     read_pipeline_settings,
 )
 from db_generator.infrastructure.select_ingestion import SelectIngestion
-from db_generator.infrastructure.spark_generation_ledger import SparkGenerationLedger
-from db_generator.infrastructure.spark_record_source import SparkRecordSource
+from db_generator.infrastructure.spark_append_ledger import SparkAppendLedger
 from db_generator.infrastructure.sql_script import run_sql_script
 from db_generator.infrastructure.toml_definitions import TomlDefinitionRepository
 from db_generator.infrastructure.transaction_event_ingestion import (
@@ -34,11 +35,14 @@ _SELECT_QUERY_FILE = Path("config") / "select_new_transactions.sql"
 
 
 def load_pipeline_settings(
-    repository_root: Path, environment: str, source: str = ""
+    repository_root: Path, environment: str, source: str = "", engine: str = ""
 ) -> PipelineSettings:
-    """Propiedades de ``config/<environment>.toml``; ``source`` vacío conserva el del archivo."""
+    """Propiedades de ``config/<environment>.toml``.
+
+    ``source`` y ``engine`` vacíos conservan los del archivo.
+    """
     file = repository_root / "config" / f"{environment}.toml"
-    return read_pipeline_settings(file).with_source(source)
+    return read_pipeline_settings(file).with_source(source).with_engine(engine)
 
 
 def prepare_pipeline(
@@ -77,28 +81,31 @@ def build_pending_broads(
     settings: PipelineSettings,
     repository_root: Path,
     blob_credential: str | None = None,
-) -> GeneratePendingBroads:
-    generator = build_generate_txt_file(
-        spark,
-        settings.catalog,
-        settings.destination,
-        repository_root / "definitions",
-        blob_credential,
-    )
-    return GeneratePendingBroads(generator, SparkGenerationLedger(spark, settings.catalog))
+) -> AppendPendingBroads:
+    appender = _build_appender(spark, settings, repository_root, blob_credential)
+    return AppendPendingBroads(appender, SparkAppendLedger(spark, settings.catalog))
 
 
-def build_generate_txt_file(
+def build_rebuild_broad(
     spark: SparkSession,
-    catalog: str,
-    destination: str,
-    definitions_dir: Path,
+    settings: PipelineSettings,
+    repository_root: Path,
     blob_credential: str | None = None,
-) -> GenerateTxtFile:
-    return GenerateTxtFile(
-        definitions=TomlDefinitionRepository(definitions_dir),
-        source=SparkRecordSource(spark, catalog),
-        storage=_build_storage(destination, blob_credential),
+) -> RebuildBroad:
+    appender = _build_appender(spark, settings, repository_root, blob_credential)
+    return RebuildBroad(appender, SparkAppendLedger(spark, settings.catalog))
+
+
+def _build_appender(
+    spark: SparkSession,
+    settings: PipelineSettings,
+    repository_root: Path,
+    blob_credential: str | None,
+) -> AppendTransactions:
+    return AppendTransactions(
+        definitions=TomlDefinitionRepository(repository_root / "definitions"),
+        engine=build_engine(spark, settings.catalog, settings.engine, settings.parquet_staging),
+        storage=_build_storage(settings.destination, blob_credential),
     )
 
 

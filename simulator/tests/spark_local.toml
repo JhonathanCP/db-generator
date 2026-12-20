@@ -5,6 +5,9 @@
 #   "kafka"   consume el tópico
 source = "select"
 
+engine = "python"
+parquet_staging = "/Volumes/workspace/broads/files/staging"
+
 # Donde el pipeline guarda sus propias tablas (esquema broads).
 catalog = "spark_catalog"
 # Donde se dejan los archivos: un volumen o la URL https de un contenedor de blob.

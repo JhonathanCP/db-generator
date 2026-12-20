@@ -4,6 +4,7 @@ import pytest
 
 from db_generator.domain.errors import InvalidDefinitionError
 from db_generator.infrastructure.bootstrap import build_ingestion, load_pipeline_settings
+from db_generator.infrastructure.pipeline_settings import EngineName
 from db_generator.infrastructure.select_ingestion import SelectIngestion
 from db_generator.infrastructure.transaction_event_ingestion import StreamIngestion
 
@@ -23,6 +24,16 @@ def test_kafka_without_bootstrap_servers_is_a_clear_error():
 
     with pytest.raises(InvalidDefinitionError, match="bootstrap_servers"):
         build_ingestion(None, settings, REPOSITORY_ROOT)
+
+
+def test_the_engine_widget_overrides_the_configured_engine():
+    configured = load_pipeline_settings(REPOSITORY_ROOT, "free")
+    overridden = load_pipeline_settings(REPOSITORY_ROOT, "free", engine="polars")
+    unchanged = load_pipeline_settings(REPOSITORY_ROOT, "free", source="kafka", engine="")
+
+    assert configured.engine is EngineName.PYTHON
+    assert overridden.engine is EngineName.POLARS
+    assert unchanged.engine is EngineName.PYTHON
 
 
 def test_an_unknown_environment_is_reported():

@@ -2,12 +2,16 @@
 # /// script
 # [tool.databricks.environment]
 # environment_version = "5"
+# dependencies = [
+#   "polars",
+# ]
 # ///
 # MAGIC %md
 # MAGIC # Pasada del pipeline
-# MAGIC Trae los pagos nuevos, por consulta o del tópico según `source`, y genera los broads de los
-# MAGIC días que recibieron transacciones. Sin novedades no reescribe nada.
-# MAGIC Pensado para un job programado cada hora.
+# MAGIC Trae los pagos nuevos, por consulta o del tópico según `source`, y agrega al final del
+# MAGIC archivo de cada día solo las transacciones nuevas; lo que el archivo ya tenía no cambia.
+# MAGIC El motor (`engine`) arma las líneas; todos producen los mismos bytes.
+# MAGIC Sin novedades no escribe nada. Pensado para un job programado cada hora.
 
 # COMMAND ----------
 
@@ -32,9 +36,17 @@ from db_generator.infrastructure.pipeline_settings import PaymentSource
 
 dbutils.widgets.text("environment", "free", "Entorno (config/<entorno>.toml)")
 dbutils.widgets.text("source", "", "Origen de los pagos: select o kafka (vacío = el de la config)")
+dbutils.widgets.text(
+    "engine",
+    "",
+    "Motor: python, pandas, polars, polars_parquet o spark (vacío = el de la config)",
+)
 
 settings = load_pipeline_settings(
-    repository_root, dbutils.widgets.get("environment"), dbutils.widgets.get("source")
+    repository_root,
+    dbutils.widgets.get("environment"),
+    dbutils.widgets.get("source"),
+    dbutils.widgets.get("engine"),
 )
 
 # COMMAND ----------
@@ -61,7 +73,7 @@ blob_credential = (
 broads = build_pending_broads(spark, settings, repository_root, blob_credential).execute(
     settings.broads
 )
-for broad in broads.generated:
+for broad in broads.appended:
     print(broad)
 
 # COMMAND ----------
@@ -75,7 +87,7 @@ if broads.failures:
         for failure in broads.failures
     )
     problems.append(
-        f"{len(broads.failures)} broads no se pudieron generar y siguen pendientes ({details})"
+        f"{len(broads.failures)} broads no se pudieron actualizar y siguen pendientes ({details})"
     )
 if unresolved:
     problems.append(
@@ -94,6 +106,7 @@ dbutils.notebook.exit(
     json.dumps(
         {
             "source": settings.source.value,
+            "engine": settings.engine.value,
             "accepted": ingestion.accepted if ingestion else None,
             "rejected": ingestion.rejected if ingestion else None,
             "broads": [
@@ -101,9 +114,10 @@ dbutils.notebook.exit(
                     "definition": broad.definition,
                     "payment_date": broad.payment_date.isoformat(),
                     "records": broad.records,
+                    "file_size": broad.file_size,
                     "location": broad.location,
                 }
-                for broad in broads.generated
+                for broad in broads.appended
             ],
         }
     )

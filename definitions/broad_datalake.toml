@@ -35,6 +35,8 @@ SELECT
   credit_time
 FROM broads.broad_transaction
 WHERE payment_date = :process_date
+  AND ingestion_order > :ingested_after
+  AND ingestion_order <= :ingested_until
 ORDER BY payment_id, transaction_number
 """
 

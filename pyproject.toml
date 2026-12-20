@@ -12,10 +12,15 @@ dependencies = []
 [project.optional-dependencies]
 blob = ["azure-storage-blob"]
 kafka = ["confluent-kafka"]
+pandas = ["pandas", "pyarrow"]
+polars = ["polars", "pyarrow"]
 dev = [
     "pyspark==4.1.4",
     "azure-storage-blob",
     "confluent-kafka",
+    "pandas",
+    "polars",
+    "pyarrow",
     "pytest",
     "ruff",
     "import-linter",
@@ -72,7 +77,7 @@ layers = [
 name = "Dominio y aplicacion no dependen de frameworks"
 type = "forbidden"
 source_modules = ["db_generator.domain", "db_generator.application"]
-forbidden_modules = ["pyspark", "azure", "confluent_kafka"]
+forbidden_modules = ["pyspark", "azure", "confluent_kafka", "pandas", "polars", "pyarrow"]
 
 [[tool.importlinter.contracts]]
 name = "El pipeline no conoce al simulador"

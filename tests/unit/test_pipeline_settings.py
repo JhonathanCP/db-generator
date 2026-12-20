@@ -6,6 +6,7 @@ import pytest
 from db_generator.domain.errors import InvalidDefinitionError
 from db_generator.infrastructure.pipeline_settings import (
     BlobSecret,
+    EngineName,
     PaymentSource,
     read_pipeline_settings,
 )
@@ -13,6 +14,8 @@ from db_generator.infrastructure.pipeline_settings import (
 CONFIG_DIR = Path(__file__).parents[2] / "config"
 VALID = """
 source = "select"
+engine = "python"
+parquet_staging = "/Volumes/a/b/staging"
 catalog = "workspace"
 destination = "/Volumes/a/b/c"
 broads = ["broad_fijo"]
@@ -41,6 +44,7 @@ def test_the_shipped_configurations_load(environment):
     settings = read_pipeline_settings(CONFIG_DIR / f"{environment}.toml")
 
     assert settings.source is PaymentSource.SELECT
+    assert settings.engine is EngineName.PYTHON
     assert settings.broads == ("broad_fijo", "broad_datalake")
     assert settings.select.lookback_days >= 1
     assert settings.kafka.always_on is False
@@ -59,6 +63,8 @@ def test_the_free_configuration_creates_its_volume_and_azure_does_not():
 def test_every_value_is_read(tmp_path):
     settings = read(tmp_path, VALID)
 
+    assert settings.engine is EngineName.PYTHON
+    assert settings.parquet_staging == "/Volumes/a/b/staging"
     assert settings.catalog == "workspace"
     assert settings.managed_volume is None
     assert settings.destination == "/Volumes/a/b/c"
@@ -81,6 +87,19 @@ def test_the_switch_can_be_overridden_and_empty_keeps_the_configured_one(tmp_pat
     assert settings.with_source("").source is PaymentSource.SELECT
 
 
+def test_the_engine_can_be_overridden_and_empty_keeps_the_configured_one(tmp_path):
+    settings = read(tmp_path, VALID)
+
+    assert settings.with_engine("polars_parquet").engine is EngineName.POLARS_PARQUET
+    assert settings.with_engine("").engine is EngineName.PYTHON
+
+
+@pytest.mark.parametrize("engine", ["Polars", "duckdb", " spark"])
+def test_an_invalid_engine_is_reported(tmp_path, engine):
+    with pytest.raises(InvalidDefinitionError, match="'engine' debe ser uno de python, pandas"):
+        read(tmp_path, VALID.replace('engine = "python"', f'engine = "{engine}"'))
+
+
 @pytest.mark.parametrize("source", ["Kafka", "archivos", " select"])
 def test_an_invalid_switch_is_reported(tmp_path, source):
     with pytest.raises(InvalidDefinitionError, match="'source' debe ser uno de select, kafka"):
@@ -90,6 +109,8 @@ def test_an_invalid_switch_is_reported(tmp_path, source):
 def test_an_invalid_override_is_reported(tmp_path):
     with pytest.raises(InvalidDefinitionError, match="'source' debe ser uno de"):
         read(tmp_path, VALID).with_source("archivos")
+    with pytest.raises(InvalidDefinitionError, match="'engine' debe ser uno de"):
+        read(tmp_path, VALID).with_engine("duckdb")
 
 
 @pytest.mark.parametrize("lookback", [0, -1])
