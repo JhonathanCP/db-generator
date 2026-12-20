@@ -6,11 +6,11 @@ Databricks. Se omite si no está MSSQL_PASSWORD (el host se toma de MSSQL_HOST).
 
 from pathlib import Path
 
-import mssql_settings
 import pymssql
 import pytest
 from sample_data import EXPECTED_BYTES, PROCESS_DATE, RELATIVE_PATH, ROWS
 
+import mssql_settings
 from db_generator.infrastructure.bootstrap import build_generate_txt_file
 
 pytestmark = [
@@ -20,7 +20,7 @@ pytestmark = [
     ),
 ]
 
-DEFINITIONS_DIR = Path(__file__).parents[2] / "definitions"
+DEFINITIONS_DIR = Path(__file__).parent / "definitions"
 
 
 @pytest.fixture

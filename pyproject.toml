@@ -11,9 +11,11 @@ dependencies = []
 
 [project.optional-dependencies]
 blob = ["azure-storage-blob"]
+kafka = ["confluent-kafka"]
 dev = [
     "pyspark==4.1.4",
     "azure-storage-blob",
+    "confluent-kafka",
     "pytest",
     "ruff",
     "import-linter",
@@ -21,7 +23,7 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/db_generator"]
+packages = ["src/db_generator", "src/payment_simulator"]
 
 [tool.ruff]
 line-length = 100
@@ -44,23 +46,31 @@ addopts = "--strict-markers"
 markers = [
     "azurite: requiere el emulador de blob (variable AZURITE=1)",
     "sqlserver: requiere un SQL Server real (variable MSSQL_PASSWORD)",
+    "kafka: requiere un Kafka real (variable KAFKA_BOOTSTRAP_SERVERS)",
 ]
 
 [tool.importlinter]
-root_package = "db_generator"
+root_packages = ["db_generator", "payment_simulator"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
 name = "Capas de la arquitectura hexagonal"
 type = "layers"
-layers = [
-    "db_generator.infrastructure",
-    "db_generator.application",
-    "db_generator.domain",
-]
+containers = ["db_generator", "payment_simulator"]
+layers = ["infrastructure", "application", "domain"]
 
 [[tool.importlinter.contracts]]
 name = "Dominio y aplicacion no dependen de frameworks"
 type = "forbidden"
-source_modules = ["db_generator.domain", "db_generator.application"]
-forbidden_modules = ["pyspark", "azure"]
+source_modules = [
+    "db_generator.domain",
+    "db_generator.application",
+    "payment_simulator.domain",
+    "payment_simulator.application",
+]
+forbidden_modules = ["pyspark", "azure", "confluent_kafka"]
+
+[[tool.importlinter.contracts]]
+name = "El generador no depende del simulador, ni al reves"
+type = "independence"
+modules = ["db_generator", "payment_simulator"]

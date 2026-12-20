@@ -8,16 +8,24 @@ from typing import Any
 from db_generator.domain.definition import TxtDefinition
 from db_generator.domain.errors import InvalidDefinitionError
 from db_generator.domain.fields import DateField, DecimalField, Field, IntegerField, TextField
-from db_generator.domain.layout import FixedWidthLayout, LineEnding
+from db_generator.domain.layout import DelimitedLayout, FixedWidthLayout, Layout, LineEnding
 
-_DEFINITION_KEYS = {"query", "path", "encoding", "line_ending", "fields"}
+_DEFINITION_KEYS = {"query", "path", "encoding", "line_ending", "fields", "delimiter"}
 _COMMON_FIELD_KEYS = {"name", "type", "length", "nullable"}
-# Por tipo de campo: clase, y por cada clave propia del TOML su argumento y tipo esperado.
-_FIELD_TYPES: dict[str, tuple[type[Field], dict[str, tuple[str, type]]]] = {
-    "text": (TextField, {}),
-    "integer": (IntegerField, {}),
-    "decimal": (DecimalField, {"decimals": ("decimals", int)}),
-    "date": (DateField, {"format": ("pattern", str)}),
+# Por tipo de campo: clase, claves propias obligatorias (clave del TOML -> argumento, tipo)
+# y claves propias opcionales (clave del TOML -> argumento, tipo, valor por defecto).
+_FIELD_TYPES: dict[
+    str,
+    tuple[type[Field], dict[str, tuple[str, type]], dict[str, tuple[str, type, object]]],
+] = {
+    "text": (TextField, {}, {}),
+    "integer": (IntegerField, {}, {}),
+    "decimal": (
+        DecimalField,
+        {"decimals": ("decimals", int)},
+        {"show_point": ("show_point", bool, False)},
+    ),
+    "date": (DateField, {"format": ("pattern", str)}, {}),
 }
 
 
@@ -29,18 +37,11 @@ class TomlDefinitionRepository:
         raw = self._read(name)
         where = f"Definición '{name}'"
         _reject_unknown_keys(raw, _DEFINITION_KEYS, where)
-        raw_fields = _required(raw, "fields", list, where)
         return TxtDefinition(
             name=name,
             query=_required(raw, "query", str, where),
             path_pattern=_required(raw, "path", str, where),
-            layout=FixedWidthLayout(
-                fields=tuple(
-                    _parse_field(item, position, where) for position, item in enumerate(raw_fields)
-                ),
-                encoding=_required(raw, "encoding", str, where),
-                line_ending=_parse_line_ending(_required(raw, "line_ending", str, where), where),
-            ),
+            layout=_parse_layout(raw, where),
         )
 
     def _read(self, name: str) -> dict[str, Any]:
@@ -61,6 +62,20 @@ class TomlDefinitionRepository:
             ) from error
 
 
+def _parse_layout(raw: Mapping[str, Any], where: str) -> Layout:
+    raw_fields = _required(raw, "fields", list, where)
+    common = {
+        "fields": tuple(
+            _parse_field(item, position, where) for position, item in enumerate(raw_fields)
+        ),
+        "encoding": _required(raw, "encoding", str, where),
+        "line_ending": _parse_line_ending(_required(raw, "line_ending", str, where), where),
+    }
+    if "delimiter" in raw:
+        return DelimitedLayout(delimiter=_required(raw, "delimiter", str, where), **common)
+    return FixedWidthLayout(**common)
+
+
 def _parse_line_ending(text: str, where: str) -> LineEnding:
     try:
         return LineEnding[text]
@@ -79,11 +94,16 @@ def _parse_field(raw: object, position: int, definition_where: str) -> Field:
     if type_name not in _FIELD_TYPES:
         valid = ", ".join(_FIELD_TYPES)
         raise InvalidDefinitionError(f"{where}: 'type' debe ser uno de {valid}, no '{type_name}'.")
-    field_class, own_keys = _FIELD_TYPES[type_name]
-    _reject_unknown_keys(raw, _COMMON_FIELD_KEYS | own_keys.keys(), where)
+    field_class, required_keys, optional_keys = _FIELD_TYPES[type_name]
+    _reject_unknown_keys(
+        raw, _COMMON_FIELD_KEYS | required_keys.keys() | optional_keys.keys(), where
+    )
     own_arguments = {
         argument: _required(raw, key, expected, where)
-        for key, (argument, expected) in own_keys.items()
+        for key, (argument, expected) in required_keys.items()
+    } | {
+        argument: _optional(raw, key, expected, default, where)
+        for key, (argument, expected, default) in optional_keys.items()
     }
     return field_class(
         name=_required(raw, "name", str, where),

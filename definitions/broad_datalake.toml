@@ -1,0 +1,180 @@
+# Broad de recaudación para el Data Lake: columnas separadas por palote, con punto decimal
+# visible y fechas AAAA-MM-DD. Para tabulaciones basta delimiter = "\t".
+
+path = "datalake/broad_transaction/payment_date={process_date:%Y-%m-%d}/broad_{process_date:%Y%m%d}.txt"
+encoding = "utf-8"
+line_ending = "LF"
+delimiter = "|"
+query = """
+SELECT
+  payment_date,
+  payment_time,
+  payment_id,
+  transaction_id,
+  transaction_number,
+  transaction_count,
+  company_ruc,
+  company_name,
+  account_number_hash,
+  account_last4,
+  service_code,
+  service_name,
+  service_category,
+  channel_code,
+  customer_code,
+  document_number,
+  debt_period,
+  due_date,
+  currency,
+  transaction_amount,
+  commission_amount,
+  net_amount,
+  payment_amount,
+  credit_mode,
+  credit_date,
+  credit_time
+FROM cash_collection.broad_transaction
+WHERE payment_date = :process_date
+ORDER BY payment_id, transaction_number
+"""
+
+[[fields]]
+name = "payment_date"
+type = "date"
+length = 10
+format = "%Y-%m-%d"
+
+[[fields]]
+name = "payment_time"
+type = "text"
+length = 6
+
+[[fields]]
+name = "payment_id"
+type = "text"
+length = 16
+
+[[fields]]
+name = "transaction_id"
+type = "text"
+length = 18
+
+[[fields]]
+name = "transaction_number"
+type = "integer"
+length = 2
+
+[[fields]]
+name = "transaction_count"
+type = "integer"
+length = 2
+
+[[fields]]
+name = "company_ruc"
+type = "text"
+length = 11
+
+[[fields]]
+name = "company_name"
+type = "text"
+length = 60
+
+[[fields]]
+name = "account_number_hash"
+type = "text"
+length = 64
+
+[[fields]]
+name = "account_last4"
+type = "text"
+length = 4
+
+[[fields]]
+name = "service_code"
+type = "text"
+length = 8
+
+[[fields]]
+name = "service_name"
+type = "text"
+length = 40
+
+[[fields]]
+name = "service_category"
+type = "text"
+length = 20
+
+[[fields]]
+name = "channel_code"
+type = "text"
+length = 16
+
+[[fields]]
+name = "customer_code"
+type = "text"
+length = 12
+
+[[fields]]
+name = "document_number"
+type = "text"
+length = 20
+
+[[fields]]
+name = "debt_period"
+type = "text"
+length = 6
+
+[[fields]]
+name = "due_date"
+type = "date"
+length = 10
+format = "%Y-%m-%d"
+
+[[fields]]
+name = "currency"
+type = "text"
+length = 3
+
+[[fields]]
+name = "transaction_amount"
+type = "decimal"
+length = 16
+decimals = 2
+show_point = true
+
+[[fields]]
+name = "commission_amount"
+type = "decimal"
+length = 16
+decimals = 2
+show_point = true
+
+[[fields]]
+name = "net_amount"
+type = "decimal"
+length = 16
+decimals = 2
+show_point = true
+
+[[fields]]
+name = "payment_amount"
+type = "decimal"
+length = 16
+decimals = 2
+show_point = true
+
+[[fields]]
+name = "credit_mode"
+type = "text"
+length = 10
+
+[[fields]]
+name = "credit_date"
+type = "date"
+length = 10
+format = "%Y-%m-%d"
+
+[[fields]]
+name = "credit_time"
+type = "text"
+length = 6

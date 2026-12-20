@@ -216,3 +216,76 @@ def test_field_length_must_be_positive(length):
 def test_decimals_must_be_between_zero_and_length_minus_one(decimals):
     with pytest.raises(InvalidDefinitionError, match="decimales"):
         DecimalField("importe", 5, decimals=decimals)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "expected"),
+    [
+        (TextField("campo", 8), "Ana  ", "Ana"),
+        (TextField("campo", 8), "Peña", "Peña"),
+        (IntegerField("campo", 4), 7, "7"),
+        (IntegerField("campo", 4), Decimal("42.0"), "42"),
+        (DecimalField("campo", 15, decimals=2), Decimal("1234.5"), "123450"),
+        (DateField("campo", 10, pattern="%Y-%m-%d"), date(2024, 3, 5), "2024-03-05"),
+        (DateField("campo", 10, pattern="%Y%m%d"), date(2024, 3, 5), "20240305"),
+    ],
+)
+def test_text_form_has_no_padding(field, value, expected):
+    assert field.to_text(value) == expected
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        TextField("campo", 4, nullable=True),
+        IntegerField("campo", 4, nullable=True),
+        DecimalField("campo", 4, nullable=True, decimals=2),
+        DateField("campo", 8, nullable=True, pattern="%Y%m%d"),
+    ],
+)
+def test_text_form_of_a_null_is_empty(field):
+    assert field.to_text(None) == ""
+
+
+def test_text_form_rejects_a_null_in_a_required_field():
+    with pytest.raises(InvalidValueError, match="no admite nulos"):
+        TextField("campo", 4).to_text(None)
+
+
+def test_text_form_length_is_a_maximum():
+    assert TextField("campo", 3).to_text("abc") == "abc"
+    with pytest.raises(InvalidValueError, match="excede"):
+        TextField("campo", 3).to_text("abcd")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (Decimal("1234.5"), "1234.50"),
+        (Decimal("0.05"), "0.05"),
+        (Decimal("0"), "0.00"),
+        (Decimal("100"), "100.00"),
+        (7, "7.00"),
+        (Decimal("10.5000"), "10.50"),
+    ],
+)
+def test_decimal_can_show_the_point(value, expected):
+    assert DecimalField("importe", 16, decimals=2, show_point=True).to_text(value) == expected
+
+
+def test_decimal_with_visible_point_is_padded_with_zeros_in_fixed_width():
+    field = DecimalField("importe", 8, decimals=2, show_point=True)
+    assert field.format(Decimal("0.05")) == "00000.05"
+
+
+def test_visible_point_counts_in_the_length_and_never_rounds():
+    field = DecimalField("importe", 6, decimals=2, show_point=True)
+    assert field.to_text(Decimal("123.45")) == "123.45"
+    with pytest.raises(InvalidValueError, match="excede"):
+        field.to_text(Decimal("1234.56"))
+    with pytest.raises(InvalidValueError, match="decimales significativos"):
+        field.to_text(Decimal("1.005"))
+
+
+def test_visible_point_without_decimals_shows_no_point():
+    assert DecimalField("importe", 5, decimals=0, show_point=True).to_text(Decimal("42")) == "42"

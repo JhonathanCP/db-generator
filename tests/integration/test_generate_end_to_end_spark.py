@@ -14,7 +14,7 @@ from db_generator.domain.errors import InvalidDefinitionError
 from db_generator.infrastructure.bootstrap import build_generate_txt_file
 from db_generator.infrastructure.spark_record_source import SparkRecordSource
 
-DEFINITIONS_DIR = Path(__file__).parents[2] / "definitions"
+DEFINITIONS_DIR = Path(__file__).parent / "definitions"
 
 
 @pytest.fixture

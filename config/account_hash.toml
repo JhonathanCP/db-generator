@@ -1,0 +1,4 @@
+# Valores FICTICIOS, solo para datos de prueba: este repositorio es público.
+# En un entorno real la sal y la clave van en un secret scope de Databricks, nunca en el repo.
+salt = "5f2a9c41d07e83b6a1c4e9f02d7b6385"
+key = "c3e1b8a7094f52d6e8a31c7b905d42f1a6e07c9b3d58f124e0a7c6b95d31f842"

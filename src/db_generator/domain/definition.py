@@ -5,7 +5,7 @@ from datetime import date
 from pathlib import PurePosixPath
 
 from db_generator.domain.errors import InvalidDefinitionError
-from db_generator.domain.layout import FixedWidthLayout
+from db_generator.domain.layout import Layout
 
 
 @dataclass(frozen=True)
@@ -13,7 +13,7 @@ class TxtDefinition:
     name: str
     query: str
     path_pattern: str
-    layout: FixedWidthLayout
+    layout: Layout
 
     def __post_init__(self) -> None:
         if not self.query.strip():

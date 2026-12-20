@@ -30,18 +30,24 @@ class Field(ABC):
         if self.length <= 0:
             raise InvalidDefinitionError(f"Campo '{self.name}': la longitud debe ser mayor a 0.")
 
-    def format(self, value: object) -> str:
+    def to_text(self, value: object) -> str:
+        """Texto validado y sin relleno; el nulo permitido es la cadena vacía.
+
+        La longitud del campo es el máximo del texto.
+        """
         if value is None:
-            return self._format_null()
+            if not self.nullable:
+                raise self._error("el campo no admite nulos.")
+            return ""
         body = self._render(value)
         if len(body) > self.length:
             raise self._error(f"el valor excede la longitud del campo ({self.length}).")
-        return self._pad(body)
+        return body
 
-    def _format_null(self) -> str:
-        if not self.nullable:
-            raise self._error("el campo no admite nulos.")
-        return self._FILL * self.length
+    def format(self, value: object) -> str:
+        """Texto de ancho fijo: siempre exactamente ``length`` caracteres."""
+        body = self.to_text(value)
+        return self._pad(body) if body else self._FILL * self.length
 
     @abstractmethod
     def _render(self, value: object) -> str:
@@ -94,6 +100,10 @@ class _NumericField(Field, ABC):
             raise self._error(
                 f"el valor tiene más de {self._decimals} decimales significativos y no se redondea."
             )
+        return self._with_point(digits)
+
+    def _with_point(self, digits: str) -> str:
+        """Los dígitos con el punto implícito; ``DecimalField`` puede mostrarlo."""
         return digits
 
     def _as_decimal(self, value: object) -> Decimal:
@@ -135,6 +145,7 @@ class IntegerField(_NumericField):
 @dataclass(frozen=True, kw_only=True)
 class DecimalField(_NumericField):
     decimals: int
+    show_point: bool = False
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -146,6 +157,12 @@ class DecimalField(_NumericField):
     @property
     def _decimals(self) -> int:
         return self.decimals
+
+    def _with_point(self, digits: str) -> str:
+        if not self.show_point or self.decimals == 0:
+            return digits
+        digits = digits.rjust(self.decimals + 1, "0")
+        return f"{digits[: -self.decimals]}.{digits[-self.decimals :]}"
 
 
 @dataclass(frozen=True, kw_only=True)

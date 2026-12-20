@@ -6,7 +6,7 @@ from datetime import date
 
 from db_generator.application.ports import DefinitionRepository, RecordSource, TxtStorage
 from db_generator.domain.errors import InvalidValueError
-from db_generator.domain.layout import FixedWidthLayout
+from db_generator.domain.layout import Layout
 
 
 @dataclass(frozen=True)
@@ -18,7 +18,7 @@ class GenerationResult:
 class _FormattedLines:
     """Línea a línea, sin cargar los registros en memoria, y cuenta los que formateó."""
 
-    def __init__(self, layout: FixedWidthLayout, records: Iterator[Mapping[str, object]]) -> None:
+    def __init__(self, layout: Layout, records: Iterator[Mapping[str, object]]) -> None:
         self._layout = layout
         self._records = records
         self.count = 0

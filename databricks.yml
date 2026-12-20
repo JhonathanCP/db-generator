@@ -3,31 +3,50 @@ bundle:
 
 variables:
   catalog:
-    description: Catálogo donde está dbo.movimientos (en Azure, el catálogo externo de Lakehouse Federation).
-  destination:
-    description: Volumen de Databricks (/Volumes/...) o URL https del contenedor de blob donde se deja el TXT.
+    description: Catálogo de Unity Catalog con los esquemas service_catalog y cash_collection.
+  files:
+    description: Volumen para eventos, checkpoints y broads.
+  kafka_bootstrap_servers:
+    description: Servidores de Kafka (host:puerto). Vacío para leer los eventos de archivos.
+    default: ""
 
 resources:
   jobs:
-    generate_txt:
-      name: generate_txt
+    generate_broads:
+      name: generate_broads
       parameters:
-        - name: definition
-          default: movimientos
         - name: process_date
           default: ""
         - name: catalog
           default: ${var.catalog}
+        - name: kafka_bootstrap_servers
+          default: ${var.kafka_bootstrap_servers}
+        - name: topic
+          default: cash-collection.payment-transactions.v1
+        - name: events_path
+          default: ${var.files}/events
+        - name: checkpoint_path
+          default: ${var.files}/checkpoints
         - name: destination
-          default: ${var.destination}
-        - name: blob_secret_scope
-          default: ""
-        - name: blob_secret_key
-          default: ""
+          default: ${var.files}/broads
       tasks:
-        - task_key: generate_txt
+        - task_key: ingest_transactions
+          notebook_task:
+            notebook_path: notebooks/ingest_transactions.py
+        - task_key: broad_fijo
+          depends_on:
+            - task_key: ingest_transactions
           notebook_task:
             notebook_path: notebooks/generate_txt.py
+            base_parameters:
+              definition: broad_fijo
+        - task_key: broad_datalake
+          depends_on:
+            - task_key: ingest_transactions
+          notebook_task:
+            notebook_path: notebooks/generate_txt.py
+            base_parameters:
+              definition: broad_datalake
 
 targets:
   free:
@@ -35,12 +54,21 @@ targets:
     default: true
     variables:
       catalog: workspace
-      destination: /Volumes/workspace/dbo/salida
+      files: /Volumes/workspace/cash_collection/files
+    resources:
+      jobs:
+        # El simulador solo se despliega aquí: nunca debe correr junto a datos reales.
+        run_scenario:
+          name: run_scenario
+          tasks:
+            - task_key: run_scenario
+              notebook_task:
+                notebook_path: notebooks/run_scenario.py
 
   azure:
     mode: production
     workspace:
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
     variables:
-      catalog: sqlserver
-      destination: /Volumes/archivos/txt/salida
+      catalog: recaudacion
+      files: /Volumes/archivos/txt/salida

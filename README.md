@@ -1,53 +1,95 @@
 # db-generator
 
-Genera archivos TXT de ancho fijo a partir de SQL Server y los deja en un blob storage. Se ejecuta en Databricks.
+Genera los archivos TXT de recaudación (broads) y los deja en un blob storage. Se ejecuta en Databricks.
 
-> Este repositorio es público. No subas datos reales, credenciales ni estructuras internas de una empresa. Los ejemplos usan datos ficticios.
+> Este repositorio es público. No subas datos reales, credenciales ni estructuras internas de una empresa. Todo lo que hay aquí es ficticio.
 
 ## Cómo funciona
 
 ```
-SQL Server ──> consulta (Spark) ──> formato de ancho fijo ──> TXT en blob storage
+pago de servicio ──> tópico de Kafka ──> tabla de eventos ──> broad_transaction ─┬─> broad fijo (sin palotes)
+                     (evento completo)    (streaming)          (tabla ancha)     └─> broad Data Lake (con palotes)
 ```
 
-Cada TXT se describe en un archivo de `definitions/`: la consulta, la ruta de salida y los campos con su posición. Agregar un TXT nuevo es agregar un archivo ahí, sin tocar código.
+Un simulador crea empresas, servicios, canales y pagos ficticios, y publica cada transacción con toda su información. El modelo completo está en [docs/modelo-datos.md](docs/modelo-datos.md).
 
-El mismo código corre en tres entornos. Solo cambian dos parámetros:
+| Broad | Definición | Formato |
+|---|---|---|
+| Fijo | `definitions/broad_fijo.toml` | Ancho fijo de 408 caracteres, sin separadores, importes sin punto, cp1252 |
+| Data Lake | `definitions/broad_datalake.toml` | Separado por palotes, sin relleno, importes con punto, UTF-8 |
 
-| Entorno | `catalog` | `destination` | Costo |
-|---|---|---|---|
-| Local y GitHub Actions | `spark_catalog` | carpeta temporal o Azurite | Gratis |
-| Databricks Free Edition | `workspace` (datos ficticios) | `/Volumes/workspace/dbo/salida` | Gratis |
-| Azure Databricks | `sqlserver` (catálogo externo) | `/Volumes/archivos/txt/salida` | De pago |
+Los dos salen de los mismos datos y llevan las mismas columnas en el mismo orden. Para usar tabulaciones en lugar de palotes, cambia `delimiter = "|"` por `delimiter = "\t"`.
+
+## Probar en Databricks Free Edition
+
+1. Crea una cuenta en <https://www.databricks.com/learn/free-edition>.
+2. En **Workspace**, crea una **Git folder** con la URL de este repositorio.
+3. Abre `notebooks/run_scenario.py` y pulsa **Run all**.
+4. Descarga los broads desde **Catalog > workspace > cash_collection > files > broads**.
+
+Cada ejecución agrega pagos nuevos al día y vuelve a generar los archivos con el total. Los interruptores de canales y servicios que cambies en las tablas se respetan.
+
+La edición gratuita no es para uso comercial y restringe las conexiones salientes. Por eso ahí los eventos pasan por archivos en un volumen en lugar de Kafka: el contenido del mensaje y el resto del proceso son los mismos.
+
+Los notebooks piden el entorno serverless 5 (Python 3.12). Si ves un error al importar `tomllib`, elígelo en el panel **Environment**.
+
+| Notebook | Qué hace |
+|---|---|
+| `run_scenario` | Ejecuta todos los pasos en orden |
+| `setup_scenario` | Crea las tablas y las empresas |
+| `simulate_payments` | Genera pagos y publica los eventos |
+| `ingest_transactions` | Lleva los eventos a la tabla |
+| `generate_txt` | Genera un archivo a partir de una definición |
+
+## Usar Kafka
+
+Indica `kafka_bootstrap_servers` en `simulate_payments` e `ingest_transactions`. El primero necesita además `confluent-kafka` instalado en el entorno. Para un Kafka local:
+
+```bash
+docker compose up -d
+KAFKA_BOOTSTRAP_SERVERS=localhost:9092 pytest -m kafka
+```
+
+`ingest_transactions` procesa lo pendiente y termina. Para que quede escuchando en tiempo real, indica `processing_interval`, por ejemplo `10 seconds`. Eso requiere un cluster clásico, porque serverless solo admite el primer modo.
+
+Por ahora la conexión es sin autenticación.
 
 ## Estructura
 
 ```
-definitions/            un TOML por cada TXT
-notebooks/              punto de entrada en Databricks y datos de ejemplo
+config/                 sal y clave de prueba para el hash de las cuentas
+definitions/            un TOML por cada archivo que se genera
+docs/modelo-datos.md    tablas, reglas y contrato del evento
+notebooks/              puntos de entrada en Databricks
+sql/scenario/           tablas del escenario
 sql/azure_setup.sql     preparación única en Azure Databricks
-src/db_generator/
-  domain/               campos, layout y reglas de formato; sin Spark ni Azure
-  application/          caso de uso y puertos
-  infrastructure/       Spark, volúmenes, Blob Storage, lectura de TOML
-tests/unit/             reglas de negocio, sin Spark
-tests/integration/      Spark local, Azurite y SQL Server
+src/db_generator/       ingesta de eventos y generación de archivos
+src/payment_simulator/  simulador; no se despliega en producción
+tests/                  unitarias, Spark local, Azurite, Kafka y SQL Server
 ```
 
-`lint-imports` falla si el dominio o la aplicación dependen de Spark o de Azure.
+Los dos paquetes son hexagonales: `domain`, `application` e `infrastructure`. `lint-imports` falla si el dominio o la aplicación dependen de Spark, Azure o Kafka, o si un paquete importa al otro.
 
 ## Reglas de formato
 
 Ante un dato que no cabe, el proceso se detiene y no deja ningún archivo. Nunca trunca ni redondea.
 
-| Tipo | Formato | Nulo, si `nullable = true` |
+| Tipo | En ancho fijo | Nulo, si `nullable = true` |
 |---|---|---|
 | `text` | Izquierda, relleno con espacios | Espacios |
 | `integer` | Derecha, relleno con ceros | Ceros |
-| `decimal` | Derecha, ceros y punto decimal implícito (`1234.50` → `…123450`) | Ceros |
+| `decimal` | Derecha, ceros y punto implícito (`1234.50` → `…123450`), o visible con `show_point = true` | Ceros |
 | `date` | Según `format` | Espacios |
 
-Los negativos, los saltos de línea dentro de un texto y los caracteres que no existen en la codificación también detienen el proceso. El error indica el registro y el campo, pero no el valor, para no dejar datos sensibles en los logs.
+Con separador no hay relleno y el nulo queda vacío. `length` es entonces el máximo permitido.
+
+También detienen el proceso los negativos, los saltos de línea dentro de un texto, los caracteres que no existen en la codificación y los textos que contienen el separador. El error indica el registro y el campo, pero no el valor, para no dejar datos sensibles en los logs.
+
+## Agregar un archivo
+
+Copia una definición, cambia la consulta, la ruta y los campos, y ejecuta `generate_txt` con `definition` igual al nombre del archivo sin extensión. La consulta usa `esquema.tabla`, sin catálogo, y recibe la fecha de proceso como `:process_date`.
+
+El origen puede ser cualquier tabla visible desde Databricks, incluido SQL Server como catálogo externo.
 
 ## Probar en local
 
@@ -66,34 +108,21 @@ npx azurite-blob --location /tmp/azurite --silent --skipApiVersionCheck &
 AZURITE=1 pytest
 ```
 
-La prueba contra SQL Server real se ejecuta en GitHub Actions con cada push.
-
-## Probar en Databricks Free Edition
-
-1. Crea una cuenta en <https://www.databricks.com/learn/free-edition>.
-2. En **Workspace**, crea una **Git folder** con la URL de este repositorio.
-3. Ejecuta `notebooks/seed_sample_data.py` para crear la tabla ficticia y el volumen.
-4. Ejecuta `notebooks/generate_txt.py`.
-5. Descarga el TXT desde **Catalog > workspace > dbo > salida**.
-
-Los notebooks piden el entorno serverless 5 (Python 3.12). Si ves un error al importar `tomllib`, elígelo en el panel **Environment**.
-
-La edición gratuita no es para uso comercial y restringe las conexiones salientes, así que ahí no se conecta a tu SQL Server: usa los datos ficticios.
+Las pruebas con Kafka y SQL Server reales se ejecutan en GitHub Actions con cada push.
 
 ## Pasar a Azure Databricks
 
 1. Usa una cuenta de almacenamiento con espacio de nombres jerárquico (ADLS Gen2). Unity Catalog no admite Blob Storage sin esa opción.
 2. Completa y ejecuta una vez `sql/azure_setup.sql`.
-3. Despliega el job con el CLI de Databricks:
+3. Crea las tablas de `sql/scenario/` en el catálogo `recaudacion`, o cambia ese nombre en `databricks.yml`.
+4. Despliega el job con el CLI de Databricks:
 
 ```bash
 databricks auth login --host https://<tu-workspace>.azuredatabricks.net --profile azure
-databricks bundle deploy -t azure -p azure
-databricks bundle run generate_txt -t azure -p azure
+databricks bundle deploy -t azure -p azure --var kafka_bootstrap_servers=<host:puerto>
+databricks bundle run generate_broads -t azure -p azure
 ```
 
+El job `generate_broads` ingiere los eventos y después genera los dos broads. El simulador solo se despliega en el destino `free`.
+
 Si la cuenta es Blob Storage sin espacio jerárquico, pasa como `destination` la URL `https://<cuenta>.blob.core.windows.net/<contenedor>` e indica en `blob_secret_scope` y `blob_secret_key` el secreto con la clave o el token SAS. En ese caso hay que instalar `azure-storage-blob` en el entorno del job.
-
-## Agregar un TXT
-
-Copia `definitions/movimientos.toml`, cambia la consulta, la ruta y los campos, y ejecuta el job con `definition` igual al nombre del archivo sin extensión. La consulta usa `esquema.tabla`, sin catálogo, y recibe la fecha de proceso como `:process_date`.

@@ -5,7 +5,7 @@ import pytest
 
 from db_generator.domain.errors import InvalidDefinitionError
 from db_generator.domain.fields import DateField, DecimalField, IntegerField, TextField
-from db_generator.domain.layout import LineEnding
+from db_generator.domain.layout import DelimitedLayout, FixedWidthLayout, LineEnding
 from db_generator.infrastructure.toml_definitions import TomlDefinitionRepository
 
 REAL_DEFINITIONS = Path(__file__).parents[2] / "definitions"
@@ -63,12 +63,58 @@ def test_reads_every_field_type(tmp_path):
     )
 
 
-def test_the_shipped_example_definition_is_valid():
-    definition = TomlDefinitionRepository(REAL_DEFINITIONS).get("movimientos")
+def test_the_shipped_fixed_width_broad_is_valid():
+    definition = TomlDefinitionRepository(REAL_DEFINITIONS).get("broad_fijo")
 
-    assert definition.layout.line_length == 88
+    assert isinstance(definition.layout, FixedWidthLayout)
+    assert definition.layout.line_length == 408
+    assert definition.layout.encoding == "cp1252"
     assert definition.layout.line_ending is LineEnding.CRLF
-    assert definition.path_for(date(2024, 3, 5)) == "movimientos/2024/03/05/MOV_20240305.txt"
+    assert definition.path_for(date(2024, 3, 5)) == "fijo/2024/03/05/BROAD_20240305.txt"
+
+
+def test_the_shipped_data_lake_broad_is_valid_and_has_the_same_columns():
+    repository = TomlDefinitionRepository(REAL_DEFINITIONS)
+    fixed = repository.get("broad_fijo")
+    data_lake = repository.get("broad_datalake")
+
+    assert isinstance(data_lake.layout, DelimitedLayout)
+    assert data_lake.layout.delimiter == "|"
+    assert data_lake.layout.encoding == "utf-8"
+    assert data_lake.layout.line_ending is LineEnding.LF
+    assert [field.name for field in data_lake.layout.fields] == [
+        field.name for field in fixed.layout.fields
+    ]
+    assert data_lake.query == fixed.query
+    assert data_lake.path_for(date(2024, 3, 5)) == (
+        "datalake/broad_transaction/payment_date=2024-03-05/broad_20240305.txt"
+    )
+
+
+def test_a_delimiter_makes_the_layout_delimited(tmp_path):
+    content = (
+        HEADER
+        + 'delimiter = "|"\n'
+        + FIELDS.replace("decimals = 2", "decimals = 2\nshow_point = true")
+    )
+
+    layout = repository_with(tmp_path, content).get("demo").layout
+
+    assert isinstance(layout, DelimitedLayout)
+    assert layout.delimiter == "|"
+    assert layout.fields[2] == DecimalField("importe", 8, decimals=2, show_point=True)
+
+
+def test_without_a_delimiter_the_layout_is_fixed_width(tmp_path):
+    layout = repository_with(tmp_path, HEADER + FIELDS).get("demo").layout
+
+    assert isinstance(layout, FixedWidthLayout)
+    assert layout.fields[2] == DecimalField("importe", 8, decimals=2, show_point=False)
+
+
+def test_an_invalid_delimiter_is_reported(tmp_path):
+    with pytest.raises(InvalidDefinitionError, match="delimitador"):
+        repository_with(tmp_path, HEADER + 'delimiter = "ab"\n' + FIELDS).get("demo")
 
 
 @pytest.mark.parametrize("name", ["", "../demo", "sub/demo", "sub\\demo", "/demo"])
@@ -114,6 +160,12 @@ def test_unknown_top_level_key_is_reported(tmp_path):
         ("length = 4", "length = true", "'length' debe ser de tipo int"),
         ("nullable = true", 'nullable = "si"', "'nullable' debe ser de tipo bool"),
         ("decimals = 2", "decimals = 2.5", "'decimals' debe ser de tipo int"),
+        ("decimals = 2", "decimals = 2\nshow_point = 1", "'show_point' debe ser de tipo bool"),
+        (
+            'line_ending = "LF"',
+            'line_ending = "LF"\ndelimiter = 1',
+            "'delimiter' debe ser de tipo str",
+        ),
         ('format = "%Y%m%d"', "format = 5", "'format' debe ser de tipo str"),
         ('type = "date"', 'type = "timestamp"', "'type' debe ser uno de text, integer"),
         ('name = "id"', "name = 3", "'name' debe ser de tipo str"),

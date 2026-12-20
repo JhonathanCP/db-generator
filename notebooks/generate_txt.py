@@ -4,7 +4,7 @@
 # environment_version = "5"
 # ///
 # MAGIC %md
-# MAGIC # Generar TXT de ancho fijo
+# MAGIC # Generar TXT
 # MAGIC Ejecuta una definición de `definitions/` contra el catálogo indicado
 # MAGIC y deja el archivo en el destino.
 
@@ -24,11 +24,13 @@ from db_generator.infrastructure.bootstrap import build_generate_txt_file
 
 # COMMAND ----------
 
-dbutils.widgets.text("definition", "movimientos", "Definición")
+dbutils.widgets.text("definition", "broad_fijo", "Definición")
 dbutils.widgets.text("process_date", "", "Fecha de proceso (AAAA-MM-DD; vacío = hoy en Lima)")
 dbutils.widgets.text("catalog", "workspace", "Catálogo")
 dbutils.widgets.text(
-    "destination", "/Volumes/workspace/dbo/salida", "Destino (volumen o URL https)"
+    "destination",
+    "/Volumes/workspace/cash_collection/files/broads",
+    "Destino (volumen o URL https)",
 )
 dbutils.widgets.text("blob_secret_scope", "", "Scope del secreto del blob (solo destino https)")
 dbutils.widgets.text("blob_secret_key", "", "Clave del secreto del blob (solo destino https)")
