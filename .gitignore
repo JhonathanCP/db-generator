@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.import_linter_cache/
+.coverage
+htmlcov/
+
+# Entornos virtuales
+.venv/
+venv/
+env/
+
+# Databricks
+.databricks/
+
+# Spark local
+spark-warehouse/
+metastore_db/
+derby.log
+
+# Emulador de blob
+azurite/
+__azurite_db_*.json
+__blobstorage__/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+.DS_Store

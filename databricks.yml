@@ -1,0 +1,46 @@
+bundle:
+  name: db-generator
+
+variables:
+  catalog:
+    description: Catálogo donde está dbo.movimientos (en Azure, el catálogo externo de Lakehouse Federation).
+  destination:
+    description: Volumen de Databricks (/Volumes/...) o URL https del contenedor de blob donde se deja el TXT.
+
+resources:
+  jobs:
+    generate_txt:
+      name: generate_txt
+      parameters:
+        - name: definition
+          default: movimientos
+        - name: process_date
+          default: ""
+        - name: catalog
+          default: ${var.catalog}
+        - name: destination
+          default: ${var.destination}
+        - name: blob_secret_scope
+          default: ""
+        - name: blob_secret_key
+          default: ""
+      tasks:
+        - task_key: generate_txt
+          notebook_task:
+            notebook_path: notebooks/generate_txt.py
+
+targets:
+  free:
+    mode: development
+    default: true
+    variables:
+      catalog: workspace
+      destination: /Volumes/workspace/dbo/salida
+
+  azure:
+    mode: production
+    workspace:
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+    variables:
+      catalog: sqlserver
+      destination: /Volumes/archivos/txt/salida

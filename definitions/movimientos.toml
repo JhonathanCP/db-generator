@@ -1,0 +1,46 @@
+# Definición de EJEMPLO con datos y estructura FICTICIOS: no corresponde a ningún archivo real.
+# Tabla de origen: dbo.movimientos (sin catálogo; el catálogo lo fija el entorno de ejecución).
+
+path = "movimientos/{process_date:%Y/%m/%d}/MOV_{process_date:%Y%m%d}.txt"
+encoding = "cp1252"
+line_ending = "CRLF"
+query = """
+SELECT id_movimiento, numero_documento, nombre_cliente, moneda, importe, fecha_proceso
+FROM dbo.movimientos
+WHERE fecha_proceso = :process_date
+ORDER BY id_movimiento
+"""
+
+# Largo total de la línea: 88 caracteres.
+
+[[fields]]
+name = "id_movimiento"
+type = "integer"
+length = 10
+
+[[fields]]
+name = "numero_documento"
+type = "text"
+length = 12
+
+[[fields]]
+name = "nombre_cliente"
+type = "text"
+length = 40
+
+[[fields]]
+name = "moneda"
+type = "text"
+length = 3
+
+[[fields]]
+name = "importe"
+type = "decimal"
+length = 15
+decimals = 2
+
+[[fields]]
+name = "fecha_proceso"
+type = "date"
+length = 8
+format = "%Y%m%d"

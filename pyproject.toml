@@ -1,0 +1,66 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "db-generator"
+version = "0.1.0"
+description = "Genera archivos TXT de ancho fijo desde SQL Server y los deja en un blob storage."
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+blob = ["azure-storage-blob"]
+dev = [
+    "pyspark==4.1.4",
+    "azure-storage-blob",
+    "pytest",
+    "ruff",
+    "import-linter",
+    "pymssql",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/db_generator"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+# Databricks inyecta dbutils y spark en los notebooks.
+builtins = ["dbutils", "spark"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "N", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+# Los notebooks añaden src/ a sys.path antes de importar el paquete.
+"notebooks/*.py" = ["E402"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers"
+markers = [
+    "azurite: requiere el emulador de blob (variable AZURITE=1)",
+    "sqlserver: requiere un SQL Server real (variable MSSQL_PASSWORD)",
+]
+
+[tool.importlinter]
+root_package = "db_generator"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Capas de la arquitectura hexagonal"
+type = "layers"
+layers = [
+    "db_generator.infrastructure",
+    "db_generator.application",
+    "db_generator.domain",
+]
+
+[[tool.importlinter.contracts]]
+name = "Dominio y aplicacion no dependen de frameworks"
+type = "forbidden"
+source_modules = ["db_generator.domain", "db_generator.application"]
+forbidden_modules = ["pyspark", "azure"]
