@@ -2,7 +2,8 @@
 
 PIPELINE_SCHEMA = "broads"
 EVENTS = "t11_transaction_event"
-APPENDS = "t13_broad_append"
+DELIVERIES = "t13_file_delivery"
+REVIEW_MARKS = "t14_review_mark"
 
 
 def table_name(catalog: str, table: str) -> str:

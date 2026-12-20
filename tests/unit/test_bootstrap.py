@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from db_generator.application.append_pending_broads import AppendPendingBroads
 from db_generator.application.rebuild_broad import RebuildBroad
+from db_generator.application.write_pending_broads import WritePendingBroads
 from db_generator.infrastructure.bootstrap import (
     build_pending_broads,
     build_rebuild_broad,
@@ -31,7 +31,7 @@ def test_blob_destination_with_credential_is_built():
     settings = settings_with(BLOB_URL)
 
     assert isinstance(
-        build_pending_broads(None, settings, REPOSITORY_ROOT, "clave"), AppendPendingBroads
+        build_pending_broads(None, settings, REPOSITORY_ROOT, "clave"), WritePendingBroads
     )
     assert isinstance(build_rebuild_broad(None, settings, REPOSITORY_ROOT, "clave"), RebuildBroad)
 
@@ -39,7 +39,7 @@ def test_blob_destination_with_credential_is_built():
 def test_volume_destination_needs_no_credential():
     settings = settings_with("/Volumes/a/b/c")
 
-    assert isinstance(build_pending_broads(None, settings, REPOSITORY_ROOT), AppendPendingBroads)
+    assert isinstance(build_pending_broads(None, settings, REPOSITORY_ROOT), WritePendingBroads)
     assert isinstance(build_rebuild_broad(None, settings, REPOSITORY_ROOT), RebuildBroad)
 
 

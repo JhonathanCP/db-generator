@@ -1,4 +1,4 @@
-"""Almacenamiento del TXT incremental: volumen de Databricks o blob storage."""
+"""Almacenamiento de los TXT: volumen de Databricks o blob storage."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
-from db_generator.application.ports import StoredFile
+from db_generator.application.ports import StoredFile, TxtStorage
 from db_generator.domain.errors import FileOutOfSyncError
 
 if TYPE_CHECKING:
@@ -47,6 +47,17 @@ def _copy_first_bytes(source: BinaryIO, destination: BinaryIO, count: int) -> in
         destination.write(block)
         copied += len(block)
     return copied
+
+
+class FolderTxtStorage:
+    """Deja todo bajo una subcarpeta: cada modo de entrega escribe en la suya y no se mezclan."""
+
+    def __init__(self, storage: TxtStorage, folder: str) -> None:
+        self._storage = storage
+        self._folder = folder
+
+    def append(self, path: str, confirmed_bytes: int, content: Iterable[bytes]) -> StoredFile:
+        return self._storage.append(f"{self._folder}/{path}", confirmed_bytes, content)
 
 
 class VolumeTxtStorage:

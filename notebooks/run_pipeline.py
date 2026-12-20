@@ -8,10 +8,16 @@
 # ///
 # MAGIC %md
 # MAGIC # Pasada del pipeline
-# MAGIC Trae los pagos nuevos, por consulta o del tópico según `source`, y agrega al final del
-# MAGIC archivo de cada día solo las transacciones nuevas; lo que el archivo ya tenía no cambia.
-# MAGIC El motor (`engine`) arma las líneas; todos producen los mismos bytes.
-# MAGIC Sin novedades no escribe nada. Pensado para un job programado cada hora.
+# MAGIC Trae los pagos nuevos, por consulta o del tópico según `source`, y entrega solo las
+# MAGIC transacciones nuevas de cada día, según `file_mode`:
+# MAGIC * `incremental`: un archivo por día; cada pasada agrega al final lo nuevo y lo que el
+# MAGIC   archivo ya tenía no cambia.
+# MAGIC * `new_only`: cada pasada crea un archivo nuevo por definición y día (`_001`, `_002`...)
+# MAGIC   solo con lo nuevo; los archivos ya entregados no se tocan.
+# MAGIC
+# MAGIC Cada modo escribe en su subcarpeta del destino y lleva su propia cuenta. El motor (`engine`)
+# MAGIC arma las líneas; todos producen los mismos bytes. Sin novedades no escribe nada. Pensado
+# MAGIC para un job programado cada hora.
 
 # COMMAND ----------
 
@@ -27,6 +33,7 @@ from db_generator.infrastructure.bootstrap import (
     build_event_table,
     build_ingestion,
     build_pending_broads,
+    build_rejection_review,
     load_pipeline_settings,
     prepare_pipeline,
 )
@@ -41,12 +48,14 @@ dbutils.widgets.text(
     "",
     "Motor: python, pandas, polars, polars_parquet o spark (vacío = el de la config)",
 )
+dbutils.widgets.text("file_mode", "", "Entrega: incremental o new_only (vacío = la de la config)")
 
 settings = load_pipeline_settings(
     repository_root,
     dbutils.widgets.get("environment"),
     dbutils.widgets.get("source"),
     dbutils.widgets.get("engine"),
+    dbutils.widgets.get("file_mode"),
 )
 
 # COMMAND ----------
@@ -73,13 +82,13 @@ blob_credential = (
 broads = build_pending_broads(spark, settings, repository_root, blob_credential).execute(
     settings.broads
 )
-for broad in broads.appended:
+for broad in broads.written:
     print(broad)
 
 # COMMAND ----------
 
 event_table = build_event_table(spark, settings)
-unresolved = event_table.unresolved_rejections()
+unresolved = build_rejection_review(spark, settings).unresolved()
 problems = []
 if broads.failures:
     details = "; ".join(
@@ -87,7 +96,7 @@ if broads.failures:
         for failure in broads.failures
     )
     problems.append(
-        f"{len(broads.failures)} broads no se pudieron actualizar y siguen pendientes ({details})"
+        f"{len(broads.failures)} broads no se pudieron entregar y siguen pendientes ({details})"
     )
 if unresolved:
     problems.append(
@@ -106,6 +115,7 @@ dbutils.notebook.exit(
     json.dumps(
         {
             "source": settings.source.value,
+            "file_mode": settings.file_mode.value,
             "engine": settings.engine.value,
             "accepted": ingestion.accepted if ingestion else None,
             "rejected": ingestion.rejected if ingestion else None,
@@ -117,7 +127,7 @@ dbutils.notebook.exit(
                     "file_size": broad.file_size,
                     "location": broad.location,
                 }
-                for broad in broads.appended
+                for broad in broads.written
             ],
         }
     )

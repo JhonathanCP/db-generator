@@ -17,6 +17,8 @@ from fake_dbutils import FakeDbutils
 REPOSITORY_ROOT = Path(__file__).parents[2]
 CONFIGURATION = """
 source = "select"
+file_mode = "incremental"
+lookback_days = 3
 engine = "python"
 parquet_staging = "{staging}"
 catalog = "spark_catalog"
@@ -26,7 +28,6 @@ broads = ["broad_fijo", "broad_datalake"]
 [select]
 catalog = "spark_catalog"
 start_date = 2024-01-01
-lookback_days = 3
 
 [kafka]
 bootstrap_servers = ""

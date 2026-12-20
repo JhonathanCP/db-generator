@@ -7,7 +7,6 @@ lo suyo con el mismo criterio.
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
 from functools import reduce
 
 from pyspark.sql import Column, SparkSession
@@ -15,6 +14,7 @@ from pyspark.sql import functions as sf
 from pyspark.sql.types import StructType
 
 from db_generator.infrastructure import pipeline_tables
+from db_generator.infrastructure.arrival_time import now_micros
 
 # Columnas que pone la ingesta; el resto de la tabla es el contrato del evento.
 _INGESTION_COLUMNS = ("rejected_value", "ingested_at")
@@ -46,14 +46,14 @@ class TransactionEventTable:
             sf.current_timestamp().alias("ingested_at"),
         ]
 
-    def clock(self) -> datetime:
-        """La hora de Spark, la misma con la que se llena ``ingested_at``."""
-        return self._spark.sql("SELECT current_timestamp()").first()[0]
+    def clock(self) -> int:
+        """La hora de Spark en microsegundos, la misma con la que se llena ``ingested_at``."""
+        return now_micros(self._spark)
 
-    def count_since(self, started_at: datetime) -> IngestionResult:
+    def count_since(self, started_at: int) -> IngestionResult:
         counts = (
             self._spark.table(self.name)
-            .where(sf.col("ingested_at") >= sf.lit(started_at))
+            .where(sf.col("ingested_at") >= sf.timestamp_micros(sf.lit(started_at)))
             .agg(
                 sf.count_if(sf.col("rejected_value").isNull()).alias("accepted"),
                 sf.count_if(sf.col("rejected_value").isNotNull()).alias("rejected"),
@@ -61,13 +61,3 @@ class TransactionEventTable:
             .first()
         )
         return IngestionResult(accepted=counts["accepted"], rejected=counts["rejected"])
-
-    def last_ingested_at(self) -> datetime | None:
-        return self._spark.table(self.name).agg(sf.max("ingested_at")).first()[0]
-
-    def unresolved_rejections(self) -> int:
-        """Rechazadas cuya transacción no tiene una fila aceptada (o no tiene identificador)."""
-        events = self._spark.table(self.name)
-        accepted = events.where(sf.col("rejected_value").isNull()).select("transaction_id")
-        rejected = events.where(sf.col("rejected_value").isNotNull())
-        return rejected.join(accepted, "transaction_id", "left_anti").count()

@@ -7,6 +7,7 @@ from db_generator.domain.errors import InvalidDefinitionError
 from db_generator.infrastructure.pipeline_settings import (
     BlobSecret,
     EngineName,
+    FileMode,
     PaymentSource,
     read_pipeline_settings,
 )
@@ -14,6 +15,8 @@ from db_generator.infrastructure.pipeline_settings import (
 CONFIG_DIR = Path(__file__).parents[2] / "config"
 VALID = """
 source = "select"
+file_mode = "incremental"
+lookback_days = 3
 engine = "python"
 parquet_staging = "/Volumes/a/b/staging"
 catalog = "workspace"
@@ -23,7 +26,6 @@ broads = ["broad_fijo"]
 [select]
 catalog = "workspace"
 start_date = 2026-01-01
-lookback_days = 3
 
 [kafka]
 bootstrap_servers = "kafka:9092"
@@ -46,7 +48,8 @@ def test_the_shipped_configurations_load(environment):
     assert settings.source is PaymentSource.SELECT
     assert settings.engine is EngineName.PYTHON
     assert settings.broads == ("broad_fijo", "broad_datalake")
-    assert settings.select.lookback_days >= 1
+    assert settings.lookback_days >= 1
+    assert settings.file_mode is FileMode.INCREMENTAL
     assert settings.kafka.always_on is False
 
 
@@ -63,6 +66,8 @@ def test_the_free_configuration_creates_its_volume_and_azure_does_not():
 def test_every_value_is_read(tmp_path):
     settings = read(tmp_path, VALID)
 
+    assert settings.file_mode is FileMode.INCREMENTAL
+    assert settings.lookback_days == 3
     assert settings.engine is EngineName.PYTHON
     assert settings.parquet_staging == "/Volumes/a/b/staging"
     assert settings.catalog == "workspace"
@@ -85,6 +90,24 @@ def test_the_switch_can_be_overridden_and_empty_keeps_the_configured_one(tmp_pat
 
     assert settings.with_source("kafka").source is PaymentSource.KAFKA
     assert settings.with_source("").source is PaymentSource.SELECT
+
+
+def test_the_file_mode_can_be_overridden_and_empty_keeps_the_configured_one(tmp_path):
+    settings = read(tmp_path, VALID)
+
+    assert settings.with_file_mode("new_only").file_mode is FileMode.NEW_ONLY
+    assert settings.with_file_mode("").file_mode is FileMode.INCREMENTAL
+
+
+@pytest.mark.parametrize("file_mode", ["Incremental", "new-only", " new_only"])
+def test_an_invalid_file_mode_is_reported(tmp_path, file_mode):
+    content = VALID.replace('file_mode = "incremental"', f'file_mode = "{file_mode}"')
+    with pytest.raises(
+        InvalidDefinitionError, match="'file_mode' debe ser uno de incremental, new_only"
+    ):
+        read(tmp_path, content)
+    with pytest.raises(InvalidDefinitionError, match="'file_mode' debe ser uno de"):
+        read(tmp_path, VALID).with_file_mode(file_mode)
 
 
 def test_the_engine_can_be_overridden_and_empty_keeps_the_configured_one(tmp_path):
@@ -128,7 +151,11 @@ def test_lookback_must_be_at_least_one_day(tmp_path, lookback):
             'broads = ["broad_fijo"]\nextra = 1',
             "claves desconocidas: extra",
         ),
-        ("lookback_days = 3", "lookback_days = 3\nextra = 1", r"\[select\].*desconocidas: extra"),
+        (
+            "start_date = 2026-01-01",
+            "start_date = 2026-01-01\nlookback_days = 3",
+            r"\[select\].*desconocidas: lookback_days",
+        ),
         ("always_on = true", "always_on = true\nextra = 1", r"\[kafka\].*desconocidas: extra"),
         ('topic = "pagos"', "topic = 5", "'topic' debe ser de tipo str"),
         (

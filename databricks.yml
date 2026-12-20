@@ -24,7 +24,9 @@ resources:
         # Vacío usa el interruptor de config/<environment>.toml.
         - name: source
           default: ""
-        # Vacío usa el motor de config/<environment>.toml.
+        # Vacíos usan los valores de config/<environment>.toml.
+        - name: file_mode
+          default: ""
         - name: engine
           default: ""
       tasks:

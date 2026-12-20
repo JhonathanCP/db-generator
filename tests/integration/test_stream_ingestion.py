@@ -10,10 +10,8 @@ from broad_data import (
     as_jsonl,
 )
 
-from db_generator.infrastructure.transaction_event_table import (
-    IngestionResult,
-    TransactionEventTable,
-)
+from db_generator.infrastructure.rejection_review import RejectionReview
+from db_generator.infrastructure.transaction_event_table import IngestionResult
 
 EVENT_TABLE = "broads.t11_transaction_event"
 BROAD_VIEW = "broads.broad_transaction"
@@ -116,10 +114,10 @@ def test_unresolved_rejections_count_rejected_rows_without_an_accepted_one(
     ]
     (events_dir / "a.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
     ingest_events()
-    table = TransactionEventTable(spark, "spark_catalog")
-    assert table.unresolved_rejections() == 3
+    review = RejectionReview(spark, "spark_catalog", lookback_days=1)
+    assert review.unresolved() == 3
 
     (events_dir / "b.jsonl").write_text(as_jsonl([PAYMENT_ONE_FIRST]), encoding="utf-8")
     ingest_events()
 
-    assert table.unresolved_rejections() == 2
+    assert review.unresolved() == 2

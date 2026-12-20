@@ -44,10 +44,11 @@ Si tus tablas reales son otras, no hace falta copiar este modelo: basta con camb
 | Tabla | Contenido |
 |---|---|
 | `broads.t11_transaction_event` | Transacciones recibidas, por consulta o por el tópico |
-| `broads.t13_broad_append` | Qué se agregó a cada archivo en cada pasada, hasta qué transacción y hasta qué byte |
+| `broads.t13_file_delivery` | Cada entrega: qué archivo, qué transacciones incluye y cuántas van del día |
+| `broads.t14_review_mark` | Hasta dónde revisó cada proceso, para no recorrer la historia |
 | `broads.broad_transaction` (vista) | Tabla ancha de la que salen los broads, sin repetidas ni rechazadas |
 
-Un día está pendiente cuando recibió transacciones después de la última pasada que escribió su archivo. Por eso un pago que llega tarde se agrega al archivo de su día, y una pasada sin novedades no escribe nada. `t12` es de la versión de `master`; aquí no se usa.
+Un día está pendiente cuando recibió transacciones que todavía no se entregaron. Por eso un pago que llega tarde se entrega con la fecha de su día, y una pasada sin novedades no escribe nada. `t12` es de la versión de `master`; aquí no se usa.
 
 ## Pago y transacción
 

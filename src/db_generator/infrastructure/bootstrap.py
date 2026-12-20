@@ -5,10 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from db_generator.application.append_pending_broads import AppendPendingBroads
-from db_generator.application.append_transactions import AppendTransactions
 from db_generator.application.ports import TxtStorage
 from db_generator.application.rebuild_broad import RebuildBroad
+from db_generator.application.write_pending_broads import WritePendingBroads
+from db_generator.application.write_transactions import WriteTransactions
 from db_generator.domain.errors import InvalidDefinitionError
 from db_generator.infrastructure.engines import build_engine
 from db_generator.infrastructure.pipeline_settings import (
@@ -16,8 +16,10 @@ from db_generator.infrastructure.pipeline_settings import (
     PipelineSettings,
     read_pipeline_settings,
 )
+from db_generator.infrastructure.rejection_review import RejectionReview
+from db_generator.infrastructure.review_marks import ReviewMarks
 from db_generator.infrastructure.select_ingestion import SelectIngestion
-from db_generator.infrastructure.spark_append_ledger import SparkAppendLedger
+from db_generator.infrastructure.spark_delivery_ledger import SparkDeliveryLedger
 from db_generator.infrastructure.sql_script import run_sql_script
 from db_generator.infrastructure.toml_definitions import TomlDefinitionRepository
 from db_generator.infrastructure.transaction_event_ingestion import (
@@ -25,7 +27,11 @@ from db_generator.infrastructure.transaction_event_ingestion import (
     StreamIngestion,
 )
 from db_generator.infrastructure.transaction_event_table import TransactionEventTable
-from db_generator.infrastructure.txt_storage import BlobTxtStorage, VolumeTxtStorage
+from db_generator.infrastructure.txt_storage import (
+    BlobTxtStorage,
+    FolderTxtStorage,
+    VolumeTxtStorage,
+)
 
 if TYPE_CHECKING:
     from pyspark.sql import SparkSession
@@ -35,14 +41,19 @@ _SELECT_QUERY_FILE = Path("config") / "select_new_transactions.sql"
 
 
 def load_pipeline_settings(
-    repository_root: Path, environment: str, source: str = "", engine: str = ""
+    repository_root: Path,
+    environment: str,
+    source: str = "",
+    engine: str = "",
+    file_mode: str = "",
 ) -> PipelineSettings:
     """Propiedades de ``config/<environment>.toml``.
 
-    ``source`` y ``engine`` vacíos conservan los del archivo.
+    ``source``, ``engine`` y ``file_mode`` vacíos conservan los del archivo.
     """
     file = repository_root / "config" / f"{environment}.toml"
-    return read_pipeline_settings(file).with_source(source).with_engine(engine)
+    settings = read_pipeline_settings(file)
+    return settings.with_source(source).with_engine(engine).with_file_mode(file_mode)
 
 
 def prepare_pipeline(
@@ -59,6 +70,10 @@ def build_event_table(spark: SparkSession, settings: PipelineSettings) -> Transa
     return TransactionEventTable(spark, settings.catalog)
 
 
+def build_rejection_review(spark: SparkSession, settings: PipelineSettings) -> RejectionReview:
+    return RejectionReview(spark, settings.catalog, settings.lookback_days)
+
+
 def build_ingestion(
     spark: SparkSession, settings: PipelineSettings, repository_root: Path
 ) -> SelectIngestion | StreamIngestion:
@@ -66,7 +81,8 @@ def build_ingestion(
     table = build_event_table(spark, settings)
     if settings.source is PaymentSource.SELECT:
         query = (repository_root / _SELECT_QUERY_FILE).read_text(encoding="utf-8")
-        return SelectIngestion(spark, table, settings.select, query)
+        marks = ReviewMarks(spark, settings.catalog)
+        return SelectIngestion(spark, table, marks, settings.select, query, settings.lookback_days)
     kafka = settings.kafka
     if not kafka.bootstrap_servers:
         raise InvalidDefinitionError(
@@ -81,9 +97,9 @@ def build_pending_broads(
     settings: PipelineSettings,
     repository_root: Path,
     blob_credential: str | None = None,
-) -> AppendPendingBroads:
-    appender = _build_appender(spark, settings, repository_root, blob_credential)
-    return AppendPendingBroads(appender, SparkAppendLedger(spark, settings.catalog))
+) -> WritePendingBroads:
+    writer = _build_writer(spark, settings, repository_root, blob_credential)
+    return WritePendingBroads(writer, _build_ledger(spark, settings))
 
 
 def build_rebuild_broad(
@@ -92,20 +108,26 @@ def build_rebuild_broad(
     repository_root: Path,
     blob_credential: str | None = None,
 ) -> RebuildBroad:
-    appender = _build_appender(spark, settings, repository_root, blob_credential)
-    return RebuildBroad(appender, SparkAppendLedger(spark, settings.catalog))
+    writer = _build_writer(spark, settings, repository_root, blob_credential)
+    return RebuildBroad(writer, _build_ledger(spark, settings))
 
 
-def _build_appender(
+def _build_ledger(spark: SparkSession, settings: PipelineSettings) -> SparkDeliveryLedger:
+    return SparkDeliveryLedger(spark, settings.catalog, settings.file_mode, settings.lookback_days)
+
+
+def _build_writer(
     spark: SparkSession,
     settings: PipelineSettings,
     repository_root: Path,
     blob_credential: str | None,
-) -> AppendTransactions:
-    return AppendTransactions(
+) -> WriteTransactions:
+    return WriteTransactions(
         definitions=TomlDefinitionRepository(repository_root / "definitions"),
         engine=build_engine(spark, settings.catalog, settings.engine, settings.parquet_staging),
-        storage=_build_storage(settings.destination, blob_credential),
+        storage=FolderTxtStorage(
+            _build_storage(settings.destination, blob_credential), settings.file_mode.value
+        ),
     )
 
 

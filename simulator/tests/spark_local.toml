@@ -5,6 +5,9 @@
 #   "kafka"   consume el tópico
 source = "select"
 
+file_mode = "incremental"
+lookback_days = 1
+
 engine = "python"
 parquet_staging = "/Volumes/workspace/broads/files/staging"
 
@@ -19,8 +22,6 @@ broads = ["broad_fijo", "broad_datalake"]
 catalog = "spark_catalog"
 # Desde qué fecha de pago se trae la primera vez.
 start_date = 2026-01-01
-# Días hacia atrás que se vuelven a revisar, por si un pago se registró tarde.
-lookback_days = 3
 
 [kafka]
 bootstrap_servers = ""

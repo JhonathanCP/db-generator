@@ -21,16 +21,27 @@ class TransactionWindow:
 
 
 @dataclass(frozen=True)
-class PendingAppend:
-    """Lo que falta agregar al archivo de un día."""
+class PendingDelivery:
+    """Transacciones de un día que faltan entregar, y en qué archivo van."""
 
     window: TransactionWindow
+    # Número del archivo dentro del día; 0 si el día tiene un solo archivo que va creciendo.
+    sequence: int = 0
     # Lo que haya en el archivo después de estos bytes es de una pasada que no terminó.
-    confirmed_bytes: int
-    confirmed_records: int = 0
-    # Transacciones anteriores a la ventana que el archivo no tiene. Pasa si dos ingestas se
-    # solapan y la primera en empezar es la última en confirmar. Negativo: el archivo tiene de más.
+    confirmed_bytes: int = 0
+    # Transacciones del día ya entregadas, en este archivo o en los anteriores.
+    delivered_records: int = 0
+    # Transacciones anteriores a la ventana que no se entregaron. Pasa si dos ingestas se solapan
+    # y la primera en empezar es la última en confirmar. Negativo: se entregaron de más.
     skipped_records: int = 0
+
+
+@dataclass(frozen=True)
+class Review:
+    """Lo pendiente de una definición y hasta qué llegada (``ingestion_order``) se miró."""
+
+    pending: tuple[PendingDelivery, ...]
+    reviewed_until: int
 
 
 @dataclass(frozen=True)
@@ -48,7 +59,7 @@ class StoredFile:
 
 
 @dataclass(frozen=True)
-class AppendResult:
+class DeliveryResult:
     location: str
     records: int
     file_size: int
@@ -87,18 +98,25 @@ class TxtStorage(Protocol):
         ...
 
 
-class AppendLedger(Protocol):
-    def pending(self, definition: str) -> list[PendingAppend]:
-        """Por cada día con transacciones aceptadas que el archivo aún no tiene, lo que falta.
+class DeliveryLedger(Protocol):
+    """Qué se entregó de cada día.
 
-        Incluye los días cuyo archivo no cuadra con lo recibido (``skipped_records``).
-        """
+    Solo mira los días que recibieron transacciones desde la última revisión, para que el tiempo
+    de una pasada no crezca con la historia.
+    """
+
+    def review(self, definition: str) -> Review:
+        """Los días con transacciones aceptadas que todavía no se entregaron."""
         ...
 
-    def whole_day(self, payment_date: date) -> PendingAppend:
-        """Todo lo recibido del día, para rehacer el archivo desde cero."""
+    def record(self, definition: str, delivery: PendingDelivery, result: DeliveryResult) -> None:
+        """Confirma que ``delivery`` ya está en su archivo."""
         ...
 
-    def record(self, definition: str, pending: PendingAppend, result: AppendResult) -> None:
-        """Confirma que el archivo ya incluye ``pending``."""
+    def close_review(self, definition: str, reviewed_until: int) -> None:
+        """La próxima revisión parte de ``reviewed_until``, con margen para lo que llega tarde."""
+        ...
+
+    def to_rebuild(self, definition: str, payment_date: date) -> list[PendingDelivery]:
+        """Las entregas que rehacen los archivos de un día desde cero, en orden."""
         ...

@@ -2,7 +2,7 @@ import pytest
 
 from db_generator.application.ports import StoredFile
 from db_generator.domain.errors import FileOutOfSyncError
-from db_generator.infrastructure.txt_storage import VolumeTxtStorage
+from db_generator.infrastructure.txt_storage import FolderTxtStorage, VolumeTxtStorage
 
 PREVIOUS = "Muñoz Peña\r\nNúñez\r\n".encode("cp1252")
 
@@ -114,3 +114,15 @@ def test_the_first_pass_without_content_creates_an_empty_file(tmp_path, storage)
 
     assert stored == StoredFile(str(tmp_path / "vacio.txt"), 0)
     assert (tmp_path / "vacio.txt").read_bytes() == b""
+
+
+def test_a_folder_storage_keeps_every_file_under_its_folder_and_leaves_the_rest_alone(tmp_path):
+    incremental = FolderTxtStorage(VolumeTxtStorage(tmp_path), "incremental")
+    new_only = FolderTxtStorage(VolumeTxtStorage(tmp_path), "new_only")
+
+    stored = incremental.append("fijo/dia.txt", 0, [b"uno\n"])
+    new_only.append("fijo/dia.txt", 0, [b"otro\n"])
+
+    assert stored == StoredFile(str(tmp_path / "incremental/fijo/dia.txt"), 4)
+    assert (tmp_path / "incremental/fijo/dia.txt").read_bytes() == b"uno\n"
+    assert (tmp_path / "new_only/fijo/dia.txt").read_bytes() == b"otro\n"

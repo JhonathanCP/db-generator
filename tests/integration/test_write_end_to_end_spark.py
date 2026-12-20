@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from pipeline_wiring import local_appender
+from pipeline_wiring import local_writer
 from sample_data import (
     EXPECTED_BYTES,
     OTHER_DATE,
@@ -11,7 +11,7 @@ from sample_data import (
     RELATIVE_PATH,
 )
 
-from db_generator.application.ports import PendingAppend, TransactionWindow
+from db_generator.application.ports import PendingDelivery, TransactionWindow
 from db_generator.domain.definition import TxtDefinition
 from db_generator.domain.errors import InvalidDefinitionError
 from db_generator.domain.fields import IntegerField
@@ -22,32 +22,33 @@ DEFINITIONS_DIR = Path(__file__).parent / "definitions"
 
 
 @pytest.fixture
-def append(spark, tmp_path, movimientos):
+def write(spark, tmp_path, movimientos):
     """La definición de ejemplo no usa la ventana: Spark ignora los argumentos sobrantes."""
-    appender = local_appender(spark, "spark_catalog", tmp_path, DEFINITIONS_DIR)
-    return lambda process_date, confirmed_bytes=0: appender.execute(
-        "movimientos", PendingAppend(TransactionWindow(process_date, 0, 0), confirmed_bytes)
+    writer = local_writer(spark, "spark_catalog", tmp_path, DEFINITIONS_DIR)
+    return lambda process_date, confirmed_bytes=0: writer.execute(
+        "movimientos",
+        PendingDelivery(TransactionWindow(process_date, 0, 0), confirmed_bytes=confirmed_bytes),
     )
 
 
-def test_generated_file_has_the_exact_bytes(append, tmp_path):
-    result = append(PROCESS_DATE)
+def test_generated_file_has_the_exact_bytes(write, tmp_path):
+    result = write(PROCESS_DATE)
 
     assert (tmp_path / RELATIVE_PATH).read_bytes() == EXPECTED_BYTES
     assert result.location == str(tmp_path / RELATIVE_PATH)
     assert (result.records, result.file_size) == (3, len(EXPECTED_BYTES))
 
 
-def test_every_line_is_88_characters_plus_crlf(append, tmp_path):
-    append(PROCESS_DATE)
+def test_every_line_is_88_characters_plus_crlf(write, tmp_path):
+    write(PROCESS_DATE)
 
     lines = (tmp_path / RELATIVE_PATH).read_bytes().split(b"\r\n")
 
     assert [len(line) for line in lines] == [88, 88, 88, 0]
 
 
-def test_only_the_rows_of_the_process_date_are_included(append, tmp_path):
-    result = append(OTHER_DATE)
+def test_only_the_rows_of_the_process_date_are_included(write, tmp_path):
+    result = write(OTHER_DATE)
 
     content = (tmp_path / "movimientos/2024/03/06/MOV_20240306.txt").read_bytes()
     assert result.records == 1
@@ -55,19 +56,19 @@ def test_only_the_rows_of_the_process_date_are_included(append, tmp_path):
     assert content.endswith(b"20240306\r\n")
 
 
-def test_a_date_without_rows_generates_an_empty_file(append, tmp_path):
-    result = append(PROCESS_DATE.replace(day=1))
+def test_a_date_without_rows_generates_an_empty_file(write, tmp_path):
+    result = write(PROCESS_DATE.replace(day=1))
 
     assert result.records == 0
     assert (tmp_path / "movimientos/2024/03/01/MOV_20240301.txt").read_bytes() == b""
 
 
 def test_a_second_pass_over_the_same_rows_keeps_the_confirmed_bytes_and_adds_the_rest(
-    append, tmp_path
+    write, tmp_path
 ):
-    first = append(PROCESS_DATE)
+    first = write(PROCESS_DATE)
 
-    second = append(PROCESS_DATE, confirmed_bytes=first.file_size)
+    second = write(PROCESS_DATE, confirmed_bytes=first.file_size)
 
     content = (tmp_path / RELATIVE_PATH).read_bytes()
     assert content == EXPECTED_BYTES + EXPECTED_BYTES  # esta definición no usa la ventana

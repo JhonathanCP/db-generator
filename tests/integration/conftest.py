@@ -14,6 +14,8 @@ REPOSITORY_ROOT = Path(__file__).parents[2]
 # Copia de config/free.toml con catálogos locales y rutas temporales.
 TEST_CONFIGURATION = """
 source = "{source}"
+file_mode = "incremental"
+lookback_days = 3
 engine = "python"
 parquet_staging = "{parquet_staging}"
 catalog = "spark_catalog"
@@ -24,7 +26,6 @@ broads = ["broad_fijo", "broad_datalake"]
 [select]
 catalog = "spark_catalog"
 start_date = {start_date}
-lookback_days = 3
 
 [kafka]
 bootstrap_servers = "{bootstrap_servers}"

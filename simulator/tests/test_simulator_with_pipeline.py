@@ -49,12 +49,18 @@ class TopicFolder:
 
 
 @pytest.fixture
-def broads_folder(tmp_path):
-    return tmp_path / "broads_incrementales"
+def deliveries_folder(tmp_path):
+    return tmp_path / "entregas"
 
 
 @pytest.fixture
-def run_notebook(spark, source_tables, pipeline_tables, broads_folder, monkeypatch, tmp_path):
+def broads_folder(deliveries_folder):
+    """Los archivos del modo por defecto."""
+    return deliveries_folder / "incremental"
+
+
+@pytest.fixture
+def run_notebook(spark, source_tables, pipeline_tables, monkeypatch, tmp_path):
     """Ejecuta los notebooks reales sobre una copia de la raíz con catálogo y rutas locales."""
     root = tmp_path / "repository"
     for folder in ("notebooks", "simulator/notebooks", "config"):
@@ -102,14 +108,16 @@ def simulate(run_notebook):
 
 @pytest.fixture
 def run_pipeline(run_notebook):
-    def run(source: str = "", engine: str = "") -> dict:
-        return run_notebook("notebooks/run_pipeline", source=source, engine=engine)
+    def run(source: str = "", engine: str = "", file_mode: str = "") -> dict:
+        return run_notebook(
+            "notebooks/run_pipeline", source=source, engine=engine, file_mode=file_mode
+        )
 
     return run
 
 
-def fixed_rows(folder: Path) -> list[dict[str, object]]:
-    lines = (folder / FIXED_BROAD).read_bytes().decode("cp1252").split("\r\n")[:-1]
+def fixed_rows(folder: Path, name: str = FIXED_BROAD) -> list[dict[str, object]]:
+    lines = (folder / name).read_bytes().decode("cp1252").split("\r\n")[:-1]
     assert {len(line) for line in lines} == {408}
     # Posiciones tomadas de definitions/broad_fijo.toml.
     return [
@@ -123,8 +131,8 @@ def fixed_rows(folder: Path) -> list[dict[str, object]]:
     ]
 
 
-def datalake_rows(folder: Path) -> list[dict[str, object]]:
-    lines = (folder / DATALAKE_BROAD).read_text(encoding="utf-8").splitlines()
+def datalake_rows(folder: Path, name: str = DATALAKE_BROAD) -> list[dict[str, object]]:
+    lines = (folder / name).read_text(encoding="utf-8").splitlines()
     rows = [line.split("|") for line in lines]
     assert {len(row) for row in rows} == {26}
     return [
@@ -183,6 +191,28 @@ def test_each_pass_appends_only_the_new_payments(simulate, run_pipeline, spark, 
     assert len(stored) == first["transactions"] + second["transactions"]
     assert fixed_rows(broads_folder) == stored
     assert datalake_rows(broads_folder) == stored
+
+
+def test_new_only_delivers_each_transaction_in_exactly_one_file(
+    simulate, run_pipeline, spark, deliveries_folder
+):
+    expected_records = []
+    for _ in range(3):
+        expected_records.append(simulate(payments=30)["transactions"])
+        run_pipeline(file_mode="new_only")
+    without_news = run_pipeline(file_mode="new_only")
+
+    folder = deliveries_folder / "new_only"
+    stored = stored_transactions(spark)
+    assert without_news["broads"] == []
+    for name, read_rows in ((FIXED_BROAD, fixed_rows), (DATALAKE_BROAD, datalake_rows)):
+        names = [name.replace(".txt", f"_{sequence:03d}.txt") for sequence in (1, 2, 3)]
+        files = [read_rows(folder, name) for name in names]
+        assert sorted(path.name for path in (folder / name).parent.iterdir()) == [
+            Path(name).name for name in names
+        ]
+        assert [len(rows) for rows in files] == expected_records
+        assert [row for rows in files for row in rows] == stored
 
 
 def test_the_engine_can_change_at_every_pass_of_the_day(

@@ -49,3 +49,12 @@ def test_path_must_be_relative_and_stay_inside_the_destination(path_pattern):
 def test_path_with_an_unknown_placeholder_is_rejected(path_pattern):
     with pytest.raises(InvalidDefinitionError, match="process_date"):
         make_definition(path_pattern=path_pattern)
+
+
+def test_a_numbered_path_adds_the_sequence_before_the_extension():
+    definition = make_definition(
+        path_pattern="mov/{process_date:%Y/%m/%d}/MOV_{process_date:%Y%m%d}.txt"
+    )
+
+    assert definition.path_for(date(2024, 3, 5), 2) == "mov/2024/03/05/MOV_20240305_002.txt"
+    assert definition.path_for(date(2024, 3, 5), 0) == "mov/2024/03/05/MOV_20240305.txt"

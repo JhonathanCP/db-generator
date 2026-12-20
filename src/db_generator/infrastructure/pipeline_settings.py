@@ -13,6 +13,8 @@ from db_generator.infrastructure.toml_values import optional, reject_unknown_key
 
 _PIPELINE_KEYS = {
     "source",
+    "file_mode",
+    "lookback_days",
     "engine",
     "parquet_staging",
     "catalog",
@@ -23,7 +25,7 @@ _PIPELINE_KEYS = {
     "kafka",
     "blob_secret",
 }
-_SELECT_KEYS = {"catalog", "start_date", "lookback_days"}
+_SELECT_KEYS = {"catalog", "start_date"}
 _KAFKA_KEYS = {"bootstrap_servers", "topic", "checkpoint", "always_on"}
 _BLOB_SECRET_KEYS = {"scope", "key"}
 
@@ -33,6 +35,13 @@ class PaymentSource(StrEnum):
 
     SELECT = "select"
     KAFKA = "kafka"
+
+
+class FileMode(StrEnum):
+    """Qué se escribe en cada pasada."""
+
+    INCREMENTAL = "incremental"
+    NEW_ONLY = "new_only"
 
 
 class EngineName(StrEnum):
@@ -49,7 +58,6 @@ class EngineName(StrEnum):
 class SelectSettings:
     catalog: str
     start_date: date
-    lookback_days: int
 
 
 @dataclass(frozen=True)
@@ -69,6 +77,8 @@ class BlobSecret:
 @dataclass(frozen=True)
 class PipelineSettings:
     source: PaymentSource
+    file_mode: FileMode
+    lookback_days: int
     engine: EngineName
     parquet_staging: str
     catalog: str
@@ -84,6 +94,12 @@ class PipelineSettings:
         return (
             replace(self, source=_parse_choice("source", PaymentSource, source)) if source else self
         )
+
+    def with_file_mode(self, file_mode: str) -> Self:
+        """Las mismas propiedades con otro modo de entrega; vacío conserva el del archivo."""
+        if not file_mode:
+            return self
+        return replace(self, file_mode=_parse_choice("file_mode", FileMode, file_mode))
 
     def with_engine(self, engine: str) -> Self:
         """Las mismas propiedades con otro motor; vacío conserva el del archivo."""
@@ -101,6 +117,8 @@ def read_pipeline_settings(file: Path) -> PipelineSettings:
     reject_unknown_keys(raw, _PIPELINE_KEYS, where)
     return PipelineSettings(
         source=_parse_choice("source", PaymentSource, required(raw, "source", str, where)),
+        file_mode=_parse_choice("file_mode", FileMode, required(raw, "file_mode", str, where)),
+        lookback_days=_parse_lookback_days(raw, where),
         engine=_parse_choice("engine", EngineName, required(raw, "engine", str, where)),
         parquet_staging=required(raw, "parquet_staging", str, where),
         catalog=required(raw, "catalog", str, where),
@@ -122,15 +140,18 @@ def _parse_choice[T: StrEnum](key: str, choices: type[T], text: str) -> T:
         ) from None
 
 
-def _parse_select(raw: Mapping[str, Any], where: str) -> SelectSettings:
-    reject_unknown_keys(raw, _SELECT_KEYS, where)
+def _parse_lookback_days(raw: Mapping[str, Any], where: str) -> int:
     lookback_days = required(raw, "lookback_days", int, where)
     if lookback_days < 1:
         raise InvalidDefinitionError(f"{where}: 'lookback_days' debe ser al menos 1.")
+    return lookback_days
+
+
+def _parse_select(raw: Mapping[str, Any], where: str) -> SelectSettings:
+    reject_unknown_keys(raw, _SELECT_KEYS, where)
     return SelectSettings(
         catalog=required(raw, "catalog", str, where),
         start_date=required(raw, "start_date", date, where),
-        lookback_days=lookback_days,
     )
 
 

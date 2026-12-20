@@ -7,13 +7,13 @@ from in_memory_broads import (
     InMemoryStorage,
 )
 
-from db_generator.application.append_transactions import AppendTransactions
 from db_generator.application.ports import (
-    AppendResult,
+    DeliveryResult,
     LineBlock,
-    PendingAppend,
+    PendingDelivery,
     TransactionWindow,
 )
+from db_generator.application.write_transactions import WriteTransactions
 from db_generator.domain.errors import (
     FileOutOfSyncError,
     InvalidDefinitionError,
@@ -23,8 +23,9 @@ from db_generator.domain.errors import (
 PATH = "demo/20240305.txt"
 
 
-def pending(after: int, until: int, confirmed_bytes: int = 0) -> PendingAppend:
-    return PendingAppend(TransactionWindow(DAY_ONE, after, until), confirmed_bytes)
+def pending(after: int, until: int, confirmed_bytes: int = 0, sequence: int = 0) -> PendingDelivery:
+    window = TransactionWindow(DAY_ONE, after, until)
+    return PendingDelivery(window, sequence=sequence, confirmed_bytes=confirmed_bytes)
 
 
 @pytest.fixture
@@ -48,13 +49,13 @@ def storage():
 
 @pytest.fixture
 def appender(engine, storage):
-    return AppendTransactions(InMemoryDefinitions("demo"), engine, storage)
+    return WriteTransactions(InMemoryDefinitions("demo"), engine, storage)
 
 
 def test_the_first_pass_creates_the_file_and_reports_what_it_stored(appender, storage):
     result = appender.execute("demo", pending(0, 30))
 
-    assert result == AppendResult(f"memoria://{PATH}", records=3, file_size=30)
+    assert result == DeliveryResult(f"memoria://{PATH}", records=3, file_size=30)
     assert storage.files[PATH] == b"001Ana   \n002Luis  \n003Rosa  \n"
 
 
@@ -81,7 +82,7 @@ def test_records_are_counted_from_the_blocks_not_from_their_number(storage):
             yield LineBlock(b"001Ana   \n002Luis  \n", 2)
             yield LineBlock(b"003Rosa  \n", 1)
 
-    appender = AppendTransactions(InMemoryDefinitions("demo"), TwoLinesPerBlock(), storage)
+    appender = WriteTransactions(InMemoryDefinitions("demo"), TwoLinesPerBlock(), storage)
 
     assert appender.execute("demo", pending(0, 30)).records == 3
 
@@ -129,11 +130,35 @@ def test_unknown_definition_is_reported(appender):
 def test_a_file_with_fewer_transactions_than_received_is_not_extended(appender, storage):
     appender.execute("demo", pending(0, 20))
     before = dict(storage.files)
-    incomplete = PendingAppend(
-        TransactionWindow(DAY_ONE, 20, 30), 20, confirmed_records=2, skipped_records=1
+    incomplete = PendingDelivery(
+        TransactionWindow(DAY_ONE, 20, 30),
+        confirmed_bytes=20,
+        delivered_records=2,
+        skipped_records=1,
     )
 
-    with pytest.raises(FileOutOfSyncError, match=r"tiene 2 transacciones.*recibieron 3"):
+    with pytest.raises(FileOutOfSyncError, match=r"Se entregaron 2 transacciones.*recibieron 3"):
         appender.execute("demo", incomplete)
 
     assert storage.files == before
+
+
+def test_a_numbered_delivery_goes_to_its_own_file_and_leaves_the_others_alone(appender, storage):
+    appender.execute("demo", pending(0, 10, sequence=1))
+
+    result = appender.execute("demo", pending(10, 30, sequence=2))
+
+    assert result == DeliveryResult("memoria://demo/20240305_002.txt", records=2, file_size=20)
+    assert storage.files == {
+        "demo/20240305_001.txt": b"001Ana   \n",
+        "demo/20240305_002.txt": b"002Luis  \n003Rosa  \n",
+    }
+
+
+def test_a_numbered_delivery_that_was_cut_before_recording_is_replaced(appender, storage):
+    appender.execute("demo", pending(0, 20, sequence=1))  # no llegó a registrarse
+
+    result = appender.execute("demo", pending(0, 30, sequence=1))
+
+    assert (result.records, result.file_size) == (3, 30)
+    assert storage.files["demo/20240305_001.txt"] == b"001Ana   \n002Luis  \n003Rosa  \n"
