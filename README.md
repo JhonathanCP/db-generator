@@ -248,6 +248,24 @@ databricks bundle deploy -t azure -p azure
 
 El job queda programado cada hora. El simulador no se despliega en este entorno.
 
-Si la cuenta es Blob Storage sin espacio jerárquico, usa como `destination` la URL `https://<cuenta>.blob.core.windows.net/<contenedor>` y completa `[blob_secret]`. En ese caso hay que instalar `azure-storage-blob` en el entorno del job.
+Si la cuenta es Blob Storage sin espacio jerárquico, usa como `destination` la URL `https://<cuenta>.blob.core.windows.net/<contenedor>` y completa `[blob_secret]`. El runtime del clúster ya trae `azure-storage-blob`.
 
 Por ahora la conexión a Kafka es sin autenticación.
+
+### Red y recursos
+
+En Azure los jobs corren en un clúster creado para cada ejecución, que se apaga al terminar. Para llegar a un SQL Server o a un Kafka en una red privada, el workspace debe estar desplegado en esa red (VNet injection) o conectado a ella por *peering*. Eso lo configura infraestructura una sola vez.
+
+Los recursos están en la variable `job_cluster` de `databricks.yml`:
+
+| Propiedad | Valor inicial | Qué decide |
+|---|---|---|
+| `node_type_id` | `Standard_D4ds_v5` | Cores y memoria de la máquina: 4 cores y 16 GB |
+| `is_single_node` | `true` | Una sola máquina hace de driver y de worker |
+| `spark_version` | `17.3.x-scala2.13` | Databricks Runtime 17.3 LTS, con Python 3.12 |
+
+- **Si falta memoria:** cambia `node_type_id` por una máquina con más RAM, como `Standard_E4ds_v5` (32 GB).
+- **Si tarda por volumen:** quita `is_single_node` y agrega `autoscale` con `min_workers` y `max_workers`.
+- **Si tu empresa usa políticas de clúster:** agrega su `policy_id` a la variable.
+
+El job `consume_topic`, si lo activas para consumir Kafka sin pausa, mantiene su clúster encendido todo el tiempo.

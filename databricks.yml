@@ -7,6 +7,22 @@ variables:
   frequency:
     description: Cada cuánto corre el pipeline, en formato Quartz y hora de Lima. Por defecto, cada hora.
     default: "0 0 * * * ?"
+  job_cluster:
+    description: >-
+      Máquina de los jobs en Azure, el equivalente a los recursos de un pod. El target free no la
+      usa: corre en serverless.
+    type: complex
+    default:
+      # Databricks Runtime 17.3 LTS: Python 3.12 y Spark 4.0.
+      spark_version: 17.3.x-scala2.13
+      # 4 cores y 16 GB. Si falta memoria, Standard_E4ds_v5 tiene 4 cores y 32 GB.
+      node_type_id: Standard_D4ds_v5
+      # Una sola máquina hace de driver y de worker. Si el volumen crece, quita is_single_node y
+      # agrega autoscale con min_workers y max_workers.
+      kind: CLASSIC_PREVIEW
+      is_single_node: true
+      # Unity Catalog exige un modo de acceso; AUTO elige el adecuado para la máquina.
+      data_security_mode: DATA_SECURITY_MODE_AUTO
 
 resources:
   jobs:
@@ -64,6 +80,18 @@ targets:
       environment: azure
     resources:
       jobs:
+        # El origen está en una red privada: los jobs corren en un clúster dentro de esa red.
+        run_pipeline:
+          job_clusters:
+            - job_cluster_key: principal
+              new_cluster: ${var.job_cluster}
+          tasks:
+            - task_key: run_pipeline
+              job_cluster_key: principal
+              # El runtime ya trae pandas, pyarrow y azure-storage-blob.
+              libraries:
+                - pypi:
+                    package: polars==2.2.0
         # Consumo 24/7 del tópico. Para usarlo: source = "kafka" y always_on = true en
         # config/azure.toml, y pause_status: UNPAUSED aquí.
         consume_topic:
@@ -73,7 +101,11 @@ targets:
           parameters:
             - name: environment
               default: azure
+          job_clusters:
+            - job_cluster_key: principal
+              new_cluster: ${var.job_cluster}
           tasks:
             - task_key: consume_topic
+              job_cluster_key: principal
               notebook_task:
                 notebook_path: notebooks/consume_topic.py
